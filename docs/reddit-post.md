@@ -1,41 +1,54 @@
-# Reddit post drafts
+# Launch post drafts
 
-Replace the [brackets] with real numbers from your seed data before posting. Check each subreddit's self-promotion rules first.
+Replace the [brackets] with real numbers from the map before posting (📊 Harga rata-rata shows them).
+Check each subreddit's self-promotion rules first; message the mods if unsure.
 
 ---
 
 ## r/indonesia / r/jakarta (Bahasa Indonesia)
 
-**Judul:** Berapa sewa kos/kontrakan/apartemen kamu di Jakarta? Aku bikin peta harga sewa asli, tanpa makelar
+**Judul:** Berapa sewa kos/kontrakan/apartemenmu di Jakarta? Aku bikin peta harga sewa asli dari penyewa, tanpa makelar
 
 Halo semua,
 
-Pernah ngerasa harga sewa yang ditawarin makelar kemahalan, tapi nggak punya pembanding? Aku juga. Jadi aku bikin **[nama situs]**, peta harga sewa Jakarta yang diisi langsung sama penyewa.
+Tiap cari kos/kontrakan, harga dari makelar sering bikin mikir "ini wajar nggak sih?" — tapi nggak ada pembanding. Listing online cuma nunjukin harga *penawaran*, bukan yang beneran dibayar.
 
-- Klik lokasi kira-kira tempat tinggalmu, isi harga sewa, jenis (kos/kontrakan/apartemen/rumah), dan apa aja yang udah termasuk.
-- Ada pertanyaan **"lewat makelar atau langsung pemilik?"** dan berapa fee-nya. Tujuannya biar ketahuan seberapa besar markup makelar.
-- **Verifikasi:** wajib kode email (emailnya dihapus setelah verifikasi). Opsional unggah kuitansi/kontrak yang sudah diblur buat lencana "Bukti dicek", dan filenya langsung dihapus setelah dicek.
-- **Privasi:** titik di peta digeser ±100 m, nggak ada nama/nomor unit/HP.
-- Gratis, tanpa iklan, tanpa login.
+Jadi aku bikin **sewajakarta.net**: peta harga sewa Jakarta yang diisi langsung sama penyewa.
 
-Data awal dari [N] orang: median kos di Jaksel sekitar [Rp X], dan [Y]% dapat tempat lewat makelar.
+- Ketuk peta di lokasi tempat tinggalmu, isi jenis hunian, jumlah kamar, harga. 30 detik.
+- **Anonim total**: tanpa login, tanpa email, tanpa nomor HP. Titik di peta digeser ±100 m.
+- Ada pertanyaan **"lewat makelar atau langsung pemilik?"** biar kelihatan seberapa sering kita kena markup.
+- **Cek harga wajar**: masukin harga yang ditawarin ke kamu, lihat apakah murah/wajar/mahal dibanding penyewa lain di kecamatan itu.
+- Data palsu bisa dilaporkan; 3 laporan = otomatis hilang. Harga yang aneh banget nggak dihitung di statistik.
 
-Makin banyak yang isi, makin akurat buat semua. Butuh 1 menit aja. Kritik dan saran sangat diterima 🙏
+Sejauh ini [N] sewa dari [K] kecamatan. Contoh: median kos di [kecamatan] sekitar [Rp X]/bulan.
 
-[link]
+Makin banyak yang isi, makin susah harga "digoreng". Kritik & saran sangat diterima 🙏
+
+https://sewajakarta.net
 
 ---
 
-## English version (for r/jakarta, r/expats, r/Indonesia English threads)
+## English (r/jakarta, r/expats)
 
-**Title:** I built a crowdsourced map of real rent prices in Jakarta, to cut out the broker markup
+**Title:** I made a crowdsourced map of what people actually pay for rent in Jakarta (no brokers, no login)
 
-Rent in Jakarta is opaque: brokers quote whatever they like, and listing sites only show asking prices. So I built **[site name]**, where renters anonymously share what they *actually pay* for kos, kontrakan, apartments and houses across Jakarta Pusat, Utara, Barat, Selatan and Timur.
+Rent in Jakarta is opaque: brokers quote whatever they like, and listing sites only show asking prices. **sewajakarta.net** is a map where renters anonymously drop what they *actually pay* for kos, kontrakan, apartments and houses.
 
-- Every entry is email-verified (the email is deleted after verification). Renters can optionally upload a blurred receipt or contract for a "proof checked" badge, and the file is deleted after review.
-- Pins are moved about 100 m for privacy.
-- It tracks whether people used a broker and what fee they paid.
+- No signup, no email. Pins are shifted ~100 m for privacy.
+- Tracks whether people went through a broker.
+- "Cek harga wajar": paste a price you've been offered and see how it compares in that kecamatan.
 
-So far [N] entries. [One interesting stat.] Please add yours, it takes about a minute: [link]
+[N] rents so far. Please add yours — takes 30 seconds. Feedback welcome!
 
-Feedback welcome!
+---
+
+## WhatsApp / Telegram (short)
+
+Iseng tapi berguna: peta harga sewa asli di Jakarta, diisi penyewa langsung (bukan makelar). Anonim, 30 detik. Isi sewa kos/kontrakan/apartemenmu ya, biar kita semua punya pembanding 🙏 https://sewajakarta.net
+
+---
+
+## X / Threads (reply to "info kos" / "cari kontrakan" posts)
+
+Sebelum deal, cek dulu harga sewa asli di sekitar situ dari penyewa lain: https://sewajakarta.net (gratis, anonim). Kalau udah dapet, pin juga harganya biar yang lain kebantu.
