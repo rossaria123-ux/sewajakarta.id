@@ -232,3 +232,8 @@ body.kelola { overflow: auto; background: var(--bg); }
 .status.live { background: #e6f4ea; color: #1f6b3a; } .status.done, .status.expired, .status.hidden { background: #fde8e4; color: #a23a26; }
 .kelola-wrap .btn.danger { color: var(--bad); }
 .kelola-wrap ul { margin: 0; padding-left: 1.1rem; }
+.toast { position: fixed; left: 50%; bottom: 80px; transform: translateX(-50%); z-index: 3000; background: var(--ink); color: #fff;
+  padding: .7rem 1rem; border-radius: 12px; box-shadow: var(--shadow); font-size: .9rem; max-width: 92vw; width: max-content; }
+.reasons { display: flex; flex-wrap: wrap; gap: .3rem; align-items: center; }
+.reasons .chip { padding: .3rem .6rem; font-size: .78rem; }
+.btn.armed, a.armed { background: var(--bad) !important; color: #fff !important; border-color: var(--bad) !important; }

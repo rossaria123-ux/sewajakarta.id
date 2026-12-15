@@ -6,6 +6,23 @@ const rp = (n) => n == null ? '—' : n >= 1e6 ? `Rp${(n / 1e6).toLocaleString('
 const rpShort = (n) => n >= 1e6 ? `${(n / 1e6).toLocaleString('id', { maximumFractionDigits: 1 })}jt` : `${Math.round(n / 1e3)}rb`;
 const rpFull = (n) => `Rp${Number(n).toLocaleString('id')}`;
 const digits = (s) => String(s || '').replace(/\D/g, '');
+// In-app browsers (Gmail, Instagram, TikTok…) often silently block alert/confirm/prompt,
+// so the site never uses them: messages are toasts, confirmations are a second tap.
+function toast(msg) {
+  let el = document.getElementById('toast');
+  if (!el) { el = document.createElement('div'); el.id = 'toast'; el.className = 'toast'; el.setAttribute('role', 'status'); document.body.append(el); }
+  el.textContent = msg; el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => { el.hidden = true; }, 4500);
+}
+function armed(btn, label) {
+  if (btn.dataset.armed) return true;
+  btn.dataset.armed = '1'; btn.dataset.label = btn.textContent; btn.textContent = label; btn.classList.add('armed');
+  setTimeout(() => { if (btn.isConnected) { delete btn.dataset.armed; btn.textContent = btn.dataset.label; btn.classList.remove('armed'); } }, 5000);
+  return false;
+}
+const REASONS = {
+  rent: ['Harga tidak masuk akal', 'Spam / data palsu', 'Lokasi salah'],
+  listing: ['Ini makelar', 'Sudah tersewa', 'Penipuan', 'Foto / info palsu'],
+};
 const median = (v) => { if (!v.length) return null; const s = [...v].sort((a, b) => a - b); return s[s.length >> 1]; };
 const ago = (t) => { const d = Math.floor((Date.now() - t) / 864e5); return d < 1 ? 'hari ini' : d < 31 ? `${d} hari lalu` : d < 365 ? `${Math.floor(d / 30)} bulan lalu` : `${Math.floor(d / 365)} tahun lalu`; };
 
@@ -391,7 +408,7 @@ function endPick() { state.pickMode = false; $('#pick-hint').hidden = true; stat
 
 function openForm(lat, lng) {
   const loc = locate(lat, lng);
-  if (!loc) { alert('Titik ini di luar DKI Jakarta (Pusat, Utara, Barat, Selatan, Timur). Coba titik lain.'); return false; }
+  if (!loc) { toast('Titik ini di luar DKI Jakarta (Pusat, Utara, Barat, Selatan, Timur). Coba titik lain.'); return false; }
   state.pick = { lat, lng, loc };
   state.map.closePopup(); state.map.setPick(lat, lng); endPick();
   $('#loc-label').textContent = `📍 Kec. ${loc.name}, ${state.cfg.regions[loc.region].name}`;
@@ -556,7 +573,7 @@ let ownerPhotos = []; // JPEG data URLs, resized in the browser
 
 function openListingForm(kind, lat, lng) {
   const loc = locate(lat, lng);
-  if (!loc) { alert('Titik ini di luar DKI Jakarta. Coba titik lain.'); return false; }
+  if (!loc) { toast('Titik ini di luar DKI Jakarta. Coba titik lain.'); return false; }
   const c = LFORM[kind], f = $(c.form);
   state.pick = { lat, lng, loc };
   state.map.closePopup(); state.map.setPick(lat, lng); endPick();
@@ -647,6 +664,16 @@ async function showContact(id, box) {
   } catch (e) { box.innerHTML = `<p class="error">${esc(e.message)}</p>`; }
 }
 
+function showReasons(link, kind, id) {
+  const foot = link.closest('.foot');
+  const box = document.createElement('div'); box.className = 'reasons'; box._orig = foot;
+  box.innerHTML = `<span class="small muted">Apa masalahnya?</span>` +
+    REASONS[kind].map((r) => `<button type="button" class="chip" data-send-report="${kind}:${esc(id)}" data-reason="${esc(r)}">${esc(r)}</button>`).join('') +
+    `<button type="button" class="chip" data-send-report="${kind}:${esc(id)}">Batal</button>`;
+  foot.replaceWith(box);
+  state.map.refit?.();
+}
+
 // ---------- wiring ----------
 const moneyInput = (el) => el.addEventListener('input', () => { const d = digits(el.value); el.value = d ? Number(d).toLocaleString('id') : ''; });
 
@@ -677,11 +704,7 @@ function wire() {
     const lrep = t.closest('[data-lreport]');
     if (lrep) {
       e.preventDefault();
-      const reason = prompt('Kenapa iklan ini bermasalah? (cth. makelar, sudah tersewa, penipuan, foto palsu)');
-      if (reason == null) return;
-      try { await api(`/api/listings/${lrep.dataset.lreport}/report`, { method: 'POST', body: JSON.stringify({ reason }) }); alert('Terima kasih. Iklan yang dilaporkan 3 orang otomatis hilang.'); }
-      catch (err) { alert(err.message); }
-      return;
+      showReasons(lrep, 'listing', lrep.dataset.lreport); return;
     }
     const rmp = t.closest('[data-rm-photo]');
     if (rmp) { ownerPhotos.splice(+rmp.dataset.rmPhoto, 1); renderThumbs(); return; }
@@ -694,18 +717,21 @@ function wire() {
     const del = t.closest('[data-delete]');
     if (del) {
       e.preventDefault();
-      if (!confirm('Hapus pin ini secara permanen?')) return;
+      if (!armed(del, 'Yakin? Ketuk lagi untuk hapus')) return;
       try { await api(`/api/rents/${del.dataset.delete}/delete`, { method: 'POST', body: JSON.stringify({ ownerToken: owned()[del.dataset.delete] }) }); dropOwned(del.dataset.delete); state.map.closePopup(); refresh(); }
-      catch (err) { alert(err.message); }
+      catch (err) { toast(err.message); }
       return;
     }
     const rep = t.closest('[data-report]');
-    if (rep) {
-      e.preventDefault();
-      const reason = prompt('Kenapa data ini salah? (cth. harga tidak masuk akal, spam)');
-      if (reason == null) return;
-      try { await api(`/api/rents/${rep.dataset.report}/report`, { method: 'POST', body: JSON.stringify({ reason }) }); alert('Terima kasih, laporan diterima. Pin yang dilaporkan 3 orang otomatis hilang.'); }
-      catch (err) { alert(err.message); }
+    if (rep) { e.preventDefault(); showReasons(rep, 'rent', rep.dataset.report); return; }
+    const send = t.closest('[data-send-report]');
+    if (send) {
+      const [kind, id] = send.dataset.sendReport.split(':'), box = send.closest('.reasons');
+      if (!send.dataset.reason) { box.replaceWith(box._orig); return; } // "Batal"
+      try {
+        await api(`/api/${kind === 'rent' ? 'rents' : 'listings'}/${id}/report`, { method: 'POST', body: JSON.stringify({ reason: send.dataset.reason }) });
+        box.innerHTML = '<span class="small">✅ Terima kasih, laporan diterima. 3 laporan = otomatis hilang.</span>';
+      } catch (err) { box.innerHTML = `<span class="small error">${esc(err.message)}</span>`; }
       return;
     }
     const go = t.closest('[data-goto-region]');
@@ -737,7 +763,7 @@ function wire() {
     const only = state.f.layers.size === 1 && state.f.layers.has('owner');
     state.f.layers = only ? new Set(Object.keys(LAYERS)) : new Set(['owner']);
     renderFilterChips(); render(!only && state.listings.some((l) => l.kind === 'owner'));
-    if (!only && !state.listings.some((l) => l.kind === 'owner')) alert('Belum ada tempat tersedia. Punya tempat untuk disewakan? Ketuk "🏠 Sewakan tempatku".');
+    if (!only && !state.listings.some((l) => l.kind === 'owner')) toast('Belum ada tempat tersedia. Punya tempat untuk disewakan? Ketuk "🏠 Sewakan tempatku".');
   };
   $('#btn-seek').onclick = () => { resetListingForm('seeker'); startPick('seeker'); };
   $('#btn-owner').onclick = () => { resetListingForm('owner'); startPick('owner'); };
@@ -746,7 +772,7 @@ function wire() {
   $('#form-owner').addEventListener('change', (e) => { if (['type', 'bedrooms'].includes(e.target.name)) updateAreaHint(); });
   $('#owner-photos').addEventListener('change', async (e) => {
     const files = [...e.target.files].slice(0, 5 - ownerPhotos.length); e.target.value = '';
-    for (const f of files) { try { ownerPhotos.push(await resizePhoto(f)); } catch (err) { alert(err.message); } }
+    for (const f of files) { try { ownerPhotos.push(await resizePhoto(f)); } catch (err) { toast(err.message); } }
     renderThumbs();
   });
   ['#dlg-owner', '#dlg-seek'].forEach((s) => $(s).addEventListener('close', () => { if (!state.pickMode) state.map.clearPick(); }));
@@ -763,9 +789,9 @@ function wire() {
   $('#btn-repick').onclick = (e) => { e.preventDefault(); startPick('rent'); };
   $('#pick-cancel').onclick = () => { endPick(); state.map.clearPick(); };
   $('#btn-me').onclick = () => {
-    if (!navigator.geolocation) return alert('Browser ini tidak mendukung lokasi.');
+    if (!navigator.geolocation) return toast('Browser ini tidak mendukung lokasi.');
     navigator.geolocation.getCurrentPosition((p) => state.map.setView(p.coords.latitude, p.coords.longitude, 15),
-      () => alert('Lokasi tidak bisa diambil. Izinkan akses lokasi di browser, atau cari alamat di kotak pencarian.'), { timeout: 10000 });
+      () => toast('Lokasi tidak bisa diambil. Izinkan akses lokasi di browser, atau cari alamat di kotak pencarian.'), { timeout: 10000 });
   };
   dlgAdd.addEventListener('close', () => { if (!state.pickMode) state.map.clearPick(); });
   form.addEventListener('change', (e) => { if (e.target.name === 'via_broker') $('.broker-fee').hidden = e.target.value !== '1'; });

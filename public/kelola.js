@@ -41,8 +41,15 @@ function render(l, justConfirmed) {
 
 box.addEventListener('click', async (e) => {
   const act = e.target.closest('[data-act]')?.dataset.act; if (!act) return;
-  if (act === 'delete' && !confirm('Hapus permanen? Ini tidak bisa dibatalkan.')) return;
-  try { render(await call(act)); } catch (err) { $('#err').textContent = err.message; }
+  // Second tap confirms (in-app browsers like Gmail's often block confirm() popups silently).
+  const btn = e.target.closest('[data-act]');
+  if (act === 'delete' && !btn.dataset.armed) {
+    btn.dataset.armed = '1'; btn.textContent = 'Yakin? Ketuk sekali lagi untuk hapus permanen'; btn.classList.add('armed');
+    setTimeout(() => { if (btn.isConnected) { delete btn.dataset.armed; btn.textContent = 'Hapus permanen'; btn.classList.remove('armed'); } }, 6000);
+    return;
+  }
+  btn.disabled = true;
+  try { render(await call(act)); } catch (err) { btn.disabled = false; $('#err').textContent = err.message; }
 });
 
 (async () => {
