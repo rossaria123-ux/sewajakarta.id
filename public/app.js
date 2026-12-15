@@ -37,10 +37,14 @@ const RAIL = { mrt: { label: 'MRT', color: '#1d4ed8' }, lrt: { label: 'LRT', col
 
 // ---------- 🔥 hangout spots ----------
 let spotsOn = localStorage.getItem('sewajakarta.spots') !== '0';
-const fireSize = (v) => Math.round(Math.min(84, 22 + 11 * Math.log2(1 + v)));
+// Heat 0..1 from votes (log scale): 0 votes = pale ember, ~50+ votes = deep red blaze.
+const heatOf = (v) => Math.min(1, Math.log2(1 + v) / Math.log2(51));
 function spotHtmlPin(sp) {
-  const size = fireSize(sp.votes);
-  return `<div class="fire ${sp.votes >= 10 ? 'hot' : ''}" style="--s:${size}px"><span class="flame">🔥</span><b>${esc(sp.name)}</b>${sp.votes ? `<i>${sp.votes}</i>` : ''}</div>`;
+  const h = heatOf(sp.votes), size = Math.round(16 + 30 * h);
+  // Hue slides yellow (48) -> orange -> red (2); glow grows with heat.
+  const hue = Math.round(48 - 46 * h), glow = Math.round(4 + 22 * h);
+  return `<div class="ember" style="--s:${size}px;--hue:${hue};--glow:${glow}px;--a:${(0.35 + 0.5 * h).toFixed(2)}">
+    <span class="dot"></span><b>${esc(sp.name)}${sp.votes ? ` · 🔥${sp.votes}` : ''}</b></div>`;
 }
 function nearbyRent(sp, km = 2) {
   const near = state.rents.filter((r) => !r.unusual && !r.reports && Math.hypot((r.lat - sp.lat) * 111, (r.lng - sp.lng) * 110) <= km);

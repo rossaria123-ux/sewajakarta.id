@@ -258,16 +258,13 @@ a.pill { color: inherit; }
 .side-btns button.on { background: var(--ink); color: #fff; } .side-btns button.on span { color: #ddd; }
 .side-btns { bottom: 160px; }
 
-/* ---- 🔥 hangout spots ---- */
-.fire { position: absolute; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; cursor: pointer; z-index: 5; }
-.fire::before { content: ''; position: absolute; top: 50%; left: 50%; width: calc(var(--s) * 2.2); height: calc(var(--s) * 2.2); transform: translate(-50%, -60%);
-  border-radius: 50%; background: radial-gradient(circle, rgba(255,120,30,.38) 0%, rgba(255,80,20,.14) 45%, rgba(255,80,20,0) 70%); pointer-events: none; }
-.fire .flame { font-size: var(--s); line-height: 1; filter: drop-shadow(0 2px 3px rgba(0,0,0,.35)); animation: flicker 1.8s ease-in-out infinite; transform-origin: 50% 90%; }
-.fire.hot .flame { animation-duration: 1s; }
-.fire b { position: relative; font-size: 11px; font-weight: 800; background: #fff; border-radius: 8px; padding: 1px 6px; box-shadow: 0 1px 4px rgba(0,0,0,.25); white-space: nowrap; margin-top: -2px; }
-.fire i { position: absolute; top: -4px; right: -10px; font-style: normal; font-size: 10px; font-weight: 800; color: #fff; background: #e4572e; border-radius: 999px; padding: 0 5px; border: 1.5px solid #fff; }
-@keyframes flicker { 0%, 100% { transform: scale(1) rotate(-2deg); } 50% { transform: scale(1.08) rotate(2deg); } }
-@media (prefers-reduced-motion: reduce) { .fire .flame { animation: none; } }
+/* ---- 🔥 hangout spots: a glowing circle that gets hotter with votes ---- */
+.ember { position: absolute; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; cursor: pointer; }
+.ember .dot { width: var(--s); height: var(--s); border-radius: 50%;
+  background: radial-gradient(circle at 50% 60%, hsl(50 100% 92%) 0%, hsl(var(--hue) 100% 58%) 45%, hsl(calc(var(--hue) * .6) 95% 45%) 100%);
+  box-shadow: 0 0 var(--glow) calc(var(--glow) / 3) hsla(var(--hue), 100%, 50%, var(--a)); border: 2px solid rgba(255,255,255,.85); opacity: .92; }
+.ember b { font-size: 10.5px; font-weight: 700; color: var(--ink); background: rgba(255,255,255,.9); border-radius: 7px; padding: 0 5px; margin-top: 3px; white-space: nowrap; box-shadow: 0 1px 3px rgba(0,0,0,.15); }
+.ember:hover .dot { opacity: 1; }
 .spotpop .heat { font-size: .85rem; } .spotpop .heat b { font-size: 1.2rem; color: #e4572e; }
 .spotpop .lbl { margin-top: .2rem; }
 .side-btns { bottom: 150px; } .side-btns button { width: 56px; }
