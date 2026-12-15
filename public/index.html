@@ -17,12 +17,14 @@
     <div class="top-actions">
       <button class="ghost" id="btn-about">Tentang</button>
       <button id="btn-check">Cek harga wajar</button>
+      <a id="btn-donate" class="btn-donate" hidden target="_blank" rel="noopener">☕ Beliin saya kopi</a>
       <button class="primary" id="btn-add">+ Tambah sewa saya</button>
     </div>
   </header>
 
   <main class="layout">
     <aside class="panel" id="panel">
+      <div id="counters" class="counters"></div>
       <div id="demo-banner" class="banner" hidden>Data yang tampil saat ini adalah <b>DEMO</b>. Belum ada data asli.</div>
 
       <section>
@@ -51,6 +53,7 @@
       </section>
       <label class="check"><input type="checkbox" id="f-proof"> Hanya yang buktinya sudah dicek admin</label>
       <label class="check"><input type="checkbox" id="f-direct"> Hanya yang tanpa makelar</label>
+      <label class="check"><input type="checkbox" id="f-verified"> Sembunyikan data anonim</label>
 
       <section>
         <h3>Ringkasan <span class="muted" id="count"></span></h3>
@@ -155,15 +158,16 @@
 
         <label>Nama gedung / cluster / gang <input name="building" maxlength="80" placeholder="opsional, cth. Kalibata City"></label>
         <label>Catatan singkat <input name="note" maxlength="280" placeholder="opsional, cth. dekat stasiun, sering banjir, dll."></label>
-        <label>Email* <input name="email" type="email" required placeholder="untuk kode verifikasi">
-          <span class="small muted">Hanya untuk kode verifikasi. Dihapus setelah terverifikasi, tidak pernah ditampilkan.</span>
+        <label>Email <span class="muted">(opsional, untuk lencana ✓ Terverifikasi)</span>
+          <input name="email" type="email" placeholder="kosongkan untuk kirim anonim">
+          <span class="small muted">Tanpa email, datamu langsung tampil sebagai “anonim”. Dengan email, kami kirim kode sekali pakai lalu emailnya dihapus. Tidak pernah ditampilkan.</span>
         </label>
         <input name="website" class="hp" tabindex="-1" autocomplete="off" aria-hidden="true">
         <div id="turnstile-box"></div>
         <p class="error" id="add-error"></p>
         <div class="dlg-actions">
           <button type="button" class="ghost" id="btn-repick">Ubah lokasi</button>
-          <button type="submit" class="primary">Kirim &amp; dapatkan kode</button>
+          <button type="submit" class="primary">Kirim</button>
         </div>
       </div>
 
@@ -238,10 +242,12 @@
       <p>Harga sewa di Jakarta sering “digoreng” makelar. Situs ini mengumpulkan harga yang <b>benar-benar dibayar</b> penyewa, supaya kamu bisa menawar dengan data — dan, kalau bisa, sewa langsung ke pemilik.</p>
       <h4>Cara verifikasi</h4>
       <ol>
-        <li><b>Kode email</b> — setiap data wajib dikonfirmasi lewat kode 6 digit. Email lalu dihapus; kami hanya menyimpan hash-nya untuk mencegah duplikat.</li>
+        <li><b>Kirim tanpa ribet</b> — data bisa langsung dikirim anonim. Ada cek bot otomatis (Cloudflare Turnstile) dan batas kiriman per jaringan.</li>
+        <li><b>Lencana ✓ (opsional)</b> — konfirmasi lewat kode email untuk lencana “Terverifikasi”. Email lalu dihapus; kami hanya menyimpan hash-nya.</li>
         <li><b>Cek otomatis</b> — harga di luar rentang wajar ditolak; harga 3× di atas/bawah median area masuk antrean review admin.</li>
         <li><b>Batas kiriman</b> — maksimal 3 data per email dan 5 per jaringan per hari. Email sementara ditolak.</li>
-        <li><b>Laporan komunitas</b> — pin yang dilaporkan 3 orang berbeda disembunyikan sampai dicek admin.</li>
+        <li><b>Laporan komunitas</b> — pin anonim disembunyikan setelah 2 laporan dari orang berbeda (pin terverifikasi: 3), lalu dicek admin. Pin yang pernah dilaporkan tidak dihitung dalam statistik.</li>
+        <li><b>Statistik tahan troll</b> — 10% harga paling ekstrem di tiap ujung dibuang sebelum menghitung median, dan “Cek harga wajar” butuh minimal 5 data serupa.</li>
         <li><b>Bukti dokumen (opsional)</b> — penyewa bisa unggah kuitansi/kontrak yang sudah diblur. Admin mengecek, memberi lencana <span class="badge proof">Bukti dicek</span>, lalu file dihapus.</li>
       </ol>
       <h4>Privasi</h4>

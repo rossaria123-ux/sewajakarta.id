@@ -10,6 +10,11 @@ const JAKARTA = { lat: -6.2088, lng: 106.8456 };
 const TYPE_COLORS = { kos: '#e4572e', kontrakan: '#f39c12', apartemen: '#2e86ab', rumah: '#27ae60' };
 const FURN = { kosongan: 'Kosongan', semi: 'Semi-furnished', full: 'Full-furnished' };
 
+const OWN_KEY = 'sewajakarta.owned';
+const owned = () => { try { return JSON.parse(localStorage.getItem(OWN_KEY) || '{}'); } catch { return {}; } };
+const saveOwned = (id, token) => { const o = owned(); o[id] = token; localStorage.setItem(OWN_KEY, JSON.stringify(o)); };
+const dropOwned = (id) => { const o = owned(); delete o[id]; localStorage.setItem(OWN_KEY, JSON.stringify(o)); };
+
 const state = { cfg: null, rents: [], stats: {}, region: '', types: new Set(), pick: null, pickMode: false, sub: null };
 
 async function api(path, opts = {}) {
@@ -110,7 +115,7 @@ function popupHtml(r) {
   const inc = r.includes.length ? `Termasuk: ${r.includes.map(esc).join(', ')}` : '';
   const badges = [
     r.is_demo ? '<span class="badge demo">DEMO</span>' : '',
-    r.trust === 'bukti' ? '<span class="badge proof">✓ Bukti dicek</span>' : '<span class="badge">✓ Email terverifikasi</span>',
+    r.trust === 'bukti' ? '<span class="badge proof">✓ Bukti dicek</span>' : r.trust === 'email' ? '<span class="badge">✓ Terverifikasi</span>' : '<span class="badge anon">Anonim</span>',
     r.via_broker === 1 ? `<span class="badge broker">Lewat makelar${r.broker_fee ? ' · fee ' + rp(r.broker_fee) : ''}</span>` : r.via_broker === 0 ? '<span class="badge direct">Langsung pemilik</span>' : '',
   ].join('');
   const date = new Date(r.created_at).toLocaleDateString('id', { month: 'short', year: 'numeric' });
@@ -124,7 +129,7 @@ function popupHtml(r) {
     ${r.note ? `<div class="note">“${esc(r.note)}”</div>` : ''}
     <div>${badges}</div>
     <div class="foot"><span class="meta small">${date}${r.move_in_year ? ` · masuk ${r.move_in_year}` : ''}</span>
-      <a href="#" data-report="${esc(r.id)}">Laporkan</a></div>
+      ${owned()[r.id] ? `<a href="#" class="own" data-delete="${esc(r.id)}">Hapus pin saya</a>` : `<a href="#" data-report="${esc(r.id)}">Laporkan</a>`}</div>
   </div>`;
 }
 
@@ -136,7 +141,8 @@ function filtered() {
     (bed === '' || (bed === '3' ? r.bedrooms >= 3 : r.bedrooms === +bed)) &&
     r.rent_monthly <= max &&
     (!$('#f-proof').checked || r.trust === 'bukti') &&
-    (!$('#f-direct').checked || r.via_broker === 0));
+    (!$('#f-direct').checked || r.via_broker === 0) &&
+    (!$('#f-verified').checked || r.trust !== 'anonim'));
 }
 
 function render(fit = false) {
@@ -166,6 +172,14 @@ function renderStats() {
   $('#stats').innerHTML = out;
 }
 
+function renderCounters() {
+  const t = state.stats._totals; if (!t) return;
+  const big = (n) => n >= 1e9 ? `Rp${(n / 1e9).toLocaleString('id', { maximumFractionDigits: 1 })} M` : rp(n);
+  $('#counters').innerHTML = `<div><b>${t.count.toLocaleString('id')}</b>sewa asli dipetakan</div>
+    <div><b>${big(t.monthlySum)}</b>sewa/bulan di peta</div>
+    <div><b>${t.directPct == null ? '—' : t.directPct + '%'}</b>tanpa makelar</div>`;
+}
+
 function renderBroker(list) {
   const known = list.filter((r) => r.via_broker != null);
   if (known.length < 3) { $('#broker-box').innerHTML = ''; return; }
@@ -187,7 +201,7 @@ function renderRefs() {
 
 async function refresh(fit = false) {
   [state.rents, state.stats, state.refs] = await Promise.all([api('/api/rents'), api('/api/stats'), api('/api/benchmarks').catch(() => [])]);
-  renderRefs();
+  renderRefs(); renderCounters();
   $('#demo-banner').hidden = !(state.rents.length && state.rents.every((r) => r.is_demo));
   renderStats(); render(fit);
 }
@@ -227,8 +241,13 @@ form.addEventListener('submit', async (e) => {
   try {
     const r = await api('/api/rents', { method: 'POST', body: JSON.stringify(body) });
     state.sub = { id: r.id };
-    showDevCode(r.devCode);
-    showStep('otp'); $('input[name=code]', form).focus();
+    if (r.needsVerify) {
+      showDevCode(r.devCode);
+      showStep('otp'); $('input[name=code]', form).focus();
+    } else {
+      state.sub.ownerToken = r.ownerToken; saveOwned(r.id, r.ownerToken);
+      showDone(r.status, true);
+    }
   } catch (err) { $('#add-error').textContent = err.message; if (turnstileId !== null) { window.turnstile.reset(turnstileId); turnstileToken = null; } }
   finally { btn.disabled = false; }
 });
@@ -242,13 +261,17 @@ $('#btn-verify').onclick = async () => {
   $('#otp-error').textContent = '';
   try {
     const r = await api(`/api/rents/${state.sub.id}/verify`, { method: 'POST', body: JSON.stringify({ code: digits($('input[name=code]', form).value) }) });
-    state.sub.ownerToken = r.ownerToken;
-    $('#done-msg').textContent = r.status === 'visible'
-      ? 'Datamu sudah tampil di peta. Terima kasih sudah membantu sesama penyewa!'
-      : 'Datamu cukup jauh dari harga rata-rata area ini, jadi akan dicek admin dulu sebelum tampil.';
-    showStep('proof'); state.map.clearPick(); refresh();
+    state.sub.ownerToken = r.ownerToken; saveOwned(state.sub.id, r.ownerToken);
+    showDone(r.status, false);
   } catch (err) { $('#otp-error').textContent = err.message; }
 };
+
+function showDone(status, anon) {
+  $('#done-msg').textContent = status === 'visible'
+    ? `Datamu sudah tampil di peta${anon ? ' sebagai “anonim”' : ' dengan lencana ✓'}. Terima kasih sudah membantu sesama penyewa! Kamu bisa menghapusnya kapan saja dari browser ini.`
+    : 'Datamu cukup jauh dari harga rata-rata area ini, jadi akan dicek admin dulu sebelum tampil.';
+  showStep('proof'); state.map.clearPick(); refresh();
+}
 
 $('#btn-resend').onclick = async () => {
   try { const r = await api(`/api/rents/${state.sub.id}/resend`, { method: 'POST' }); showDevCode(r.devCode); $('#otp-error').textContent = 'Kode baru dikirim.'; }
@@ -390,6 +413,14 @@ function wire() {
       state.map.clearFocus(); resetForm(); state.pickMode = true; onMapClick(r.lat, r.lng); prefillBuilding(r); return;
     }
     if (!e.target.closest('#search')) closeResults();
+    const del = e.target.closest('[data-delete]');
+    if (del) {
+      e.preventDefault();
+      if (!confirm('Hapus pin ini secara permanen?')) return;
+      try { await api(`/api/rents/${del.dataset.delete}/delete`, { method: 'POST', body: JSON.stringify({ ownerToken: owned()[del.dataset.delete] }) }); dropOwned(del.dataset.delete); refresh(); }
+      catch (err) { alert(err.message); }
+      return;
+    }
     const t = e.target.closest('[data-region],[data-type],[data-report],[data-close]');
     if (!t) return;
     if (t.dataset.close !== undefined) { t.closest('dialog').close(); return; }
@@ -405,7 +436,7 @@ function wire() {
     if (t.dataset.type) { state.types.has(t.dataset.type) ? state.types.delete(t.dataset.type) : state.types.add(t.dataset.type); }
     renderChips(); render(true);
   });
-  ['#f-bed', '#f-max', '#f-proof', '#f-direct'].forEach((s) => $(s).addEventListener('change', () => render()));
+  ['#f-bed', '#f-max', '#f-proof', '#f-direct', '#f-verified'].forEach((s) => $(s).addEventListener('change', () => render()));
   $('#btn-add').onclick = () => { resetForm(); startPick(); };
   $('#search').addEventListener('submit', (e) => { e.preventDefault(); runSearch(); });
   $('#btn-check').onclick = () => { fillKecamatan(); $('#check-result').hidden = true; $('#dlg-check').showModal(); };
@@ -426,6 +457,7 @@ function wire() {
 
 (async function init() {
   state.cfg = await api('/api/config');
+  if (state.cfg.donateUrl) { const d = $('#btn-donate'); d.href = state.cfg.donateUrl; d.hidden = false; }
   if (state.cfg.promo) { const p = $('#promo'); p.hidden = false; p.textContent = state.cfg.promo.text; if (state.cfg.promo.url) p.href = state.cfg.promo.url; }
   try { state.map = state.cfg.mapsKey ? await googleAdapter($('#map'), state.cfg.mapsKey) : await leafletAdapter($('#map')); }
   catch { state.map = await leafletAdapter($('#map')); }

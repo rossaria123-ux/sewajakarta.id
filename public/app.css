@@ -96,6 +96,7 @@ legend { font-size: .85rem; font-weight: 600; padding: 0 .3rem; }
 
   .search button { padding: .5rem .6rem; }
   #btn-about { display: none; }
+  .btn-donate { padding: .5rem .6rem; font-size: .85rem; }
 }
 .search { position: absolute; top: 12px; left: 56px; right: 12px; max-width: 460px; z-index: 1000; display: flex; gap: .35rem; }
 .search input { box-shadow: var(--shadow); border-color: #ccc; }
@@ -126,4 +127,10 @@ legend { font-size: .85rem; font-weight: 600; padding: 0 .3rem; }
 .ref-item b { display: block; }
 .ref-item a { color: var(--muted); font-size: .75rem; }
 #turnstile-box:empty { display: none; }
+.counters { display: grid; grid-template-columns: repeat(3, 1fr); gap: .4rem; }
+.counters div { background: #f6f5f1; border-radius: 10px; padding: .5rem .55rem; font-size: .72rem; color: var(--muted); line-height: 1.25; }
+.counters b { display: block; font-size: 1.05rem; color: var(--ink); }
+.btn-donate { display: inline-flex; align-items: center; padding: .5rem .9rem; border-radius: 8px; background: #ffdd00; color: #1d1d1b; font-weight: 600; text-decoration: none; border: 1px solid #e6c700; }
+.badge.anon { background: #eee; color: #555; }
+.pop .own { color: #b42318; }
 [hidden] { display: none !important; }
