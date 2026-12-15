@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { REGIONS, KECAMATAN, locate, distanceKm } from './lib/kecamatan.js';
 import { BENCHMARKS } from './lib/benchmarks.js';
 import { makeAreaPages } from './lib/areas.js';
+import { SPOTS } from './lib/spots.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
@@ -113,6 +114,8 @@ CREATE TABLE IF NOT EXISTS listing_reports (
   listing_id TEXT NOT NULL, ip_hash TEXT NOT NULL, reason TEXT, created_at INTEGER NOT NULL,
   PRIMARY KEY (listing_id, ip_hash)
 );
+CREATE TABLE IF NOT EXISTS spot_votes (spot_id TEXT NOT NULL, ip_hash TEXT NOT NULL, created_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS spot_votes_spot ON spot_votes(spot_id, created_at);
 CREATE TABLE IF NOT EXISTS contact_views (ip_hash TEXT NOT NULL, listing_id TEXT NOT NULL, created_at INTEGER NOT NULL);
 `);
 
@@ -677,6 +680,27 @@ function housekeeping() {
 housekeeping();
 setInterval(housekeeping, 3600_000).unref();
 
+// ---------- 🔥 hangout spots: anonymous upvotes, heat = votes in the last 30 days ----------
+route('GET', '/api/spots', ({ ip }) => {
+  const ipHash = hmac('ip:' + ip);
+  const heat = new Map(db.prepare('SELECT spot_id, COUNT(*) n FROM spot_votes WHERE created_at>? GROUP BY spot_id').all(now() - 30 * DAY).map((r) => [r.spot_id, r.n]));
+  const mine = new Set(db.prepare('SELECT spot_id FROM spot_votes WHERE ip_hash=? AND created_at>?').all(ipHash, now() - DAY).map((r) => r.spot_id));
+  return SPOTS.map((sp) => ({ ...sp, votes: heat.get(sp.id) || 0, voted: mine.has(sp.id) }));
+});
+
+route('POST', '/api/spots/([\\w-]+)/vote', ({ m, ip }) => {
+  const sp = SPOTS.find((x) => x.id === m[1]);
+  if (!sp) throw new HttpError(404, 'Tempat tidak ditemukan');
+  const ipHash = hmac('ip:' + ip);
+  if (db.prepare('SELECT 1 FROM spot_votes WHERE spot_id=? AND ip_hash=? AND created_at>?').get(sp.id, ipHash, now() - DAY))
+    throw new HttpError(429, 'Kamu sudah upvote tempat ini hari ini. Besok lagi ya 🔥');
+  if (db.prepare('SELECT COUNT(*) n FROM spot_votes WHERE ip_hash=? AND created_at>?').get(ipHash, now() - DAY).n >= 30)
+    throw new HttpError(429, 'Batas upvote hari ini sudah habis.');
+  db.prepare('INSERT INTO spot_votes VALUES (?,?,?)').run(sp.id, ipHash, now());
+  db.prepare('DELETE FROM spot_votes WHERE created_at<?').run(now() - 60 * DAY);
+  return { votes: db.prepare('SELECT COUNT(*) n FROM spot_votes WHERE spot_id=? AND created_at>?').get(sp.id, now() - 30 * DAY).n };
+});
+
 // ---------- Google-readable area pages (/sewa, /sewa/<kecamatan>, sitemap, robots) ----------
 const areaPages = makeAreaPages({ db, CLEAN, LISTING_CLEAN, trimmed, percentile, REGIONS, KECAMATAN, TYPES, BENCHMARKS, distanceKm });
 
@@ -737,7 +761,7 @@ route('GET', '/api/admin/export.csv', ({ req }) => {
 });
 
 // ---------- server ----------
-const STATIC_TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
+const STATIC_TYPES = { '.json': 'application/json', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
 
 function readBody(req, limit = 10 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
