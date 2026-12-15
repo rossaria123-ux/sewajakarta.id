@@ -2,201 +2,180 @@
 <html lang="id">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Sewa Jakarta — harga sewa asli dari penyewa</title>
-  <meta name="description" content="Peta harga sewa kos, kontrakan, apartemen, dan rumah di Jakarta. Dikirim langsung oleh penyewa, diverifikasi, tanpa makelar.">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Sewa Jakarta — harga sewa asli dari penyewa, tanpa makelar</title>
+  <meta name="description" content="Peta harga sewa kos, kontrakan, apartemen, dan rumah di Jakarta. Dibagikan langsung oleh penyewa secara anonim. Tanpa login, tanpa makelar.">
+  <meta property="og:title" content="Sewa Jakarta — berapa sih sewa sebenarnya?">
+  <meta property="og:description" content="Peta harga sewa asli dari penyewa di seluruh Jakarta. Anonim, gratis, tanpa makelar.">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏠</text></svg>">
   <link rel="stylesheet" href="/app.css">
 </head>
 <body>
-  <header class="top">
-    <div class="brand">
-      <strong>Sewa<span>Jakarta</span></strong>
-      <small>Harga sewa asli dari penyewa — bukan makelar.</small>
+  <div id="map"></div>
+
+  <!-- Floating top bar -->
+  <div class="topbar">
+    <form class="search" id="search" role="search" autocomplete="off">
+      <input id="search-q" type="search" placeholder="Cari gedung, jalan, atau area…" aria-label="Cari lokasi" maxlength="120">
+      <button type="button" class="filter-btn" id="btn-filter" aria-label="Filter">⚙︎<span>Filter</span><i id="filter-dot" hidden></i></button>
+      <ul id="search-results" class="search-results" hidden></ul>
+    </form>
+    <nav class="pills">
+      <a id="btn-donate" class="pill coffee" hidden target="_blank" rel="noopener">☕ Beliin saya kopi</a>
+      <button class="pill main" id="btn-add">+ Tambah sewa saya</button>
+      <button class="pill" id="btn-check">Cek harga wajar</button>
+      <button class="pill" id="btn-info">📊 Harga rata-rata</button>
+      <button class="pill" id="btn-help">Cara pakai</button>
+    </nav>
+  </div>
+
+  <div class="side-btns">
+    <button id="btn-me" title="Lokasi saya">📍<span>Saya</span></button>
+  </div>
+  <div class="brand-tag"><b>Sewa<span>Jakarta</span></b> · <span id="pin-count">…</span></div>
+  <div id="demo-banner" class="demo-banner" hidden>Data di peta masih <b>DEMO</b>. Jadilah yang pertama menambah sewa asli!</div>
+
+  <div id="pick-hint" class="pick-hint" hidden>
+    Ketuk lokasi tempat tinggalmu di peta, atau cari namanya di atas <button class="link" id="pick-cancel">Batal</button>
+  </div>
+
+  <!-- Welcome -->
+  <dialog id="dlg-welcome" class="welcome">
+    <h2>Yuk bikin peta sewa paling jujur se-Jakarta</h2>
+    <p class="muted">Harga sewa asli dari penyewa — bukan makelar. Anonim, gratis, tanpa login.</p>
+    <div id="counters" class="counters"></div>
+    <ol class="how">
+      <li><b>Lihat</b> harga yang benar-benar dibayar orang di sekitarmu.</li>
+      <li><b>Ketuk peta</b> di lokasi tempat tinggalmu untuk berbagi sewamu (30 detik).</li>
+      <li><b>Cek harga wajar</b> sebelum tanda tangan atau saat nego.</li>
+    </ol>
+    <p class="small muted">Dengan lanjut ke peta, kamu setuju data yang kamu kirim ditampilkan secara anonim. <a href="#" id="link-about">Tentang &amp; privasi</a></p>
+    <div class="row2">
+      <a class="btn wa" id="btn-share-wa" target="_blank" rel="noopener">Bagikan ke WhatsApp</a>
+      <button class="btn primary" data-close>Mulai</button>
     </div>
-    <div class="top-actions">
-      <button class="ghost" id="btn-about">Tentang</button>
-      <button id="btn-check">Cek harga wajar</button>
-      <a id="btn-donate" class="btn-donate" hidden target="_blank" rel="noopener">☕ Beliin saya kopi</a>
-      <button class="primary" id="btn-add">+ Tambah sewa saya</button>
-    </div>
-  </header>
+  </dialog>
 
-  <main class="layout">
-    <aside class="panel" id="panel">
-      <div id="counters" class="counters"></div>
-      <div id="demo-banner" class="banner" hidden>Data yang tampil saat ini adalah <b>DEMO</b>. Belum ada data asli.</div>
-
-      <section>
-        <h3>Wilayah</h3>
-        <div class="chips" id="region-chips"></div>
-      </section>
-
-      <section>
-        <h3>Jenis hunian</h3>
-        <div class="chips" id="type-chips"></div>
-      </section>
-
-      <section class="grid2">
-        <label>Kamar tidur
-          <select id="f-bed">
-            <option value="">Semua</option><option value="0">Studio</option><option value="1">1</option>
-            <option value="2">2</option><option value="3">3+</option>
-          </select>
-        </label>
-        <label>Maks. per bulan
-          <select id="f-max">
-            <option value="">Semua</option><option value="1500000">Rp1,5 jt</option><option value="3000000">Rp3 jt</option>
-            <option value="5000000">Rp5 jt</option><option value="10000000">Rp10 jt</option><option value="20000000">Rp20 jt</option>
-          </select>
-        </label>
-      </section>
-      <label class="check"><input type="checkbox" id="f-proof"> Hanya yang buktinya sudah dicek admin</label>
-      <label class="check"><input type="checkbox" id="f-direct"> Hanya yang tanpa makelar</label>
-      <label class="check"><input type="checkbox" id="f-verified"> Sembunyikan data anonim</label>
-
-      <section>
-        <h3>Ringkasan <span class="muted" id="count"></span></h3>
-        <div id="stats"></div>
-        <p class="muted small">Median sewa per bulan. Harga tahunan dibagi 12.</p>
-      </section>
-
-      <section id="broker-box"></section>
-      <section id="ref-box" hidden>
-        <h3>Referensi publik</h3>
-        <p class="muted small">Angka dari laporan/berita yang dipublikasikan, <b>bukan</b> data penyewa di peta ini. Dipakai sebagai pembanding sampai data penyewa cukup.</p>
-        <div id="ref-list"></div>
-      </section>
-      <a id="promo" class="promo" hidden target="_blank" rel="noopener"></a>
-
-      <footer class="small muted">
-        Lokasi pin digeser ±100 m demi privasi. Email tidak pernah ditampilkan.
-        <a href="#" id="link-about">Cara kerja verifikasi</a>
-      </footer>
-    </aside>
-
-    <div class="map-wrap">
-      <div id="map"></div>
-      <form class="search" id="search" role="search" autocomplete="off">
-        <input id="search-q" type="search" placeholder="Cari gedung, jalan, atau area… (cth. Kalibata City)" aria-label="Cari lokasi" maxlength="120">
-        <button class="primary" id="search-btn">Cari</button>
-        <ul id="search-results" class="search-results" hidden></ul>
-      </form>
-      <div id="pick-hint" class="pick-hint" hidden>
-        Klik peta, atau cari gedung/alamatmu di kotak pencarian <button class="ghost small" id="pick-cancel">Batal</button>
-      </div>
-      <button class="panel-toggle" id="panel-toggle">Filter</button>
-    </div>
-  </main>
-
-  <!-- Submission dialog -->
+  <!-- Add rent -->
   <dialog id="dlg-add">
-    <form id="form-add" method="dialog" novalidate>
+    <form id="form-add" novalidate>
       <div class="dlg-head">
-        <h2>Bagikan harga sewamu</h2>
-        <button type="button" class="x" data-close>&times;</button>
+        <div><h2>Pin sewamu di sini</h2><p class="muted small" id="loc-label"></p></div>
+        <button type="button" class="x" data-close aria-label="Tutup">&times;</button>
       </div>
-      <p class="muted small" id="loc-label"></p>
 
       <div class="step" data-step="form">
-        <div class="grid2">
-          <label>Jenis hunian*
-            <select name="type" required>
-              <option value="kos">Kos</option><option value="kontrakan">Kontrakan</option>
-              <option value="apartemen">Apartemen</option><option value="rumah">Rumah</option>
-            </select>
-          </label>
-          <label>Kamar tidur*
-            <select name="bedrooms" required>
-              <option value="0">Studio / 1 ruang</option><option value="1" selected>1</option><option value="2">2</option>
-              <option value="3">3</option><option value="4">4</option><option value="5">5+</option>
-            </select>
-          </label>
-          <label>Harga sewa (Rp)*
-            <input name="price" inputmode="numeric" placeholder="cth. 2.500.000" required>
-          </label>
-          <label>Dibayar per*
-            <select name="period"><option value="bulan">Bulan</option><option value="tahun">Tahun</option></select>
-          </label>
-          <label>Deposit (bulan)
-            <input name="deposit_months" type="number" min="0" max="24" step="0.5" placeholder="cth. 1">
-          </label>
-          <label>Furnitur
-            <select name="furnished"><option value="">—</option><option value="kosongan">Kosongan</option>
-              <option value="semi">Semi-furnished</option><option value="full">Full-furnished</option></select>
-          </label>
-          <label>Luas (m²)
-            <input name="size_m2" type="number" min="4" max="2000" placeholder="opsional">
-          </label>
-          <label>Mulai sewa (tahun)
-            <input name="move_in_year" type="number" placeholder="cth. 2026">
-          </label>
+        <p class="tip">💡 Bagikan harga yang <b>kamu bayar</b> sekarang (atau terakhir), supaya orang lain tahu harga asli di area ini.</p>
+
+        <div class="field"><span class="lbl">Jenis hunian*</span>
+          <div class="seg" data-name="type">
+            <label><input type="radio" name="type" value="kos" required><span>Kos</span></label>
+            <label><input type="radio" name="type" value="kontrakan"><span>Kontrakan</span></label>
+            <label><input type="radio" name="type" value="apartemen"><span>Apartemen</span></label>
+            <label><input type="radio" name="type" value="rumah"><span>Rumah</span></label>
+          </div>
         </div>
 
-        <fieldset>
-          <legend>Sudah termasuk</legend>
-          <div class="checks">
-            <label><input type="checkbox" name="includes" value="listrik"> Listrik</label>
-            <label><input type="checkbox" name="includes" value="air"> Air</label>
-            <label><input type="checkbox" name="includes" value="wifi"> WiFi</label>
-            <label><input type="checkbox" name="includes" value="ac"> AC</label>
-            <label><input type="checkbox" name="includes" value="kebersihan"> Kebersihan / IPL</label>
-            <label><input type="checkbox" name="includes" value="parkir"> Parkir</label>
+        <div class="field"><span class="lbl">Kamar tidur*</span>
+          <div class="seg">
+            <label><input type="radio" name="bedrooms" value="0"><span>Studio</span></label>
+            <label><input type="radio" name="bedrooms" value="1" checked><span>1</span></label>
+            <label><input type="radio" name="bedrooms" value="2"><span>2</span></label>
+            <label><input type="radio" name="bedrooms" value="3"><span>3</span></label>
+            <label><input type="radio" name="bedrooms" value="4"><span>4+</span></label>
           </div>
-        </fieldset>
+        </div>
 
-        <fieldset>
-          <legend>Dapat lewat makelar / agen?</legend>
-          <div class="checks">
-            <label><input type="radio" name="via_broker" value="0"> Tidak, langsung pemilik</label>
-            <label><input type="radio" name="via_broker" value="1"> Ya, lewat makelar</label>
+        <div class="field"><span class="lbl">Harga sewa*</span>
+          <div class="price-row">
+            <div class="money"><span>Rp</span><input name="price" inputmode="numeric" placeholder="cth. 2.500.000" required></div>
+            <div class="seg compact">
+              <label><input type="radio" name="period" value="bulan" checked><span>/bulan</span></label>
+              <label><input type="radio" name="period" value="tahun"><span>/tahun</span></label>
+            </div>
           </div>
-          <label class="broker-fee" hidden>Fee makelar yang kamu bayar (Rp)
-            <input name="broker_fee" inputmode="numeric" placeholder="opsional">
-          </label>
-        </fieldset>
+        </div>
 
-        <label>Nama gedung / cluster / gang <input name="building" maxlength="80" placeholder="opsional, cth. Kalibata City"></label>
-        <label>Catatan singkat <input name="note" maxlength="280" placeholder="opsional, cth. dekat stasiun, sering banjir, dll."></label>
-        <label>Email <span class="muted">(opsional, untuk lencana ✓ Terverifikasi)</span>
-          <input name="email" type="email" placeholder="kosongkan untuk kirim anonim">
-          <span class="small muted">Tanpa email, datamu langsung tampil sebagai “anonim”. Dengan email, kami kirim kode sekali pakai lalu emailnya dihapus. Tidak pernah ditampilkan.</span>
-        </label>
+        <div class="field"><span class="lbl">Dapat lewat makelar?</span>
+          <div class="seg">
+            <label><input type="radio" name="via_broker" value="0"><span>Langsung pemilik</span></label>
+            <label><input type="radio" name="via_broker" value="1"><span>Lewat makelar</span></label>
+          </div>
+        </div>
+        <div class="field broker-fee" hidden><span class="lbl">Fee makelar (Rp)</span>
+          <div class="money"><span>Rp</span><input name="broker_fee" inputmode="numeric" placeholder="opsional"></div>
+        </div>
+
+        <details class="more">
+          <summary>Tambah detail (opsional) — sering ditanya pencari</summary>
+          <div class="field"><span class="lbl">Furnitur</span>
+            <div class="seg">
+              <label><input type="radio" name="furnished" value="kosongan"><span>Kosongan</span></label>
+              <label><input type="radio" name="furnished" value="semi"><span>Semi</span></label>
+              <label><input type="radio" name="furnished" value="full"><span>Full</span></label>
+            </div>
+          </div>
+          <div class="field"><span class="lbl">Sudah termasuk</span>
+            <div class="seg multi">
+              <label><input type="checkbox" name="includes" value="listrik"><span>Listrik</span></label>
+              <label><input type="checkbox" name="includes" value="air"><span>Air</span></label>
+              <label><input type="checkbox" name="includes" value="wifi"><span>WiFi</span></label>
+              <label><input type="checkbox" name="includes" value="ac"><span>AC</span></label>
+              <label><input type="checkbox" name="includes" value="kebersihan"><span>IPL / kebersihan</span></label>
+              <label><input type="checkbox" name="includes" value="parkir"><span>Parkir</span></label>
+            </div>
+          </div>
+          <div class="grid2">
+            <label class="field"><span class="lbl">Deposit (bulan)</span><input name="deposit_months" type="number" min="0" max="24" step="0.5" placeholder="cth. 1"></label>
+            <label class="field"><span class="lbl">Luas (m²)</span><input name="size_m2" type="number" min="4" max="2000" placeholder="cth. 24"></label>
+          </div>
+          <label class="field"><span class="lbl">Nama gedung / cluster / gang</span><input name="building" maxlength="80" placeholder="cth. Kalibata City"></label>
+          <label class="field"><span class="lbl">Satu kalimat soal tempat ini</span><input name="note" maxlength="280" placeholder="cth. dekat stasiun, kadang banjir"></label>
+        </details>
+
         <input name="website" class="hp" tabindex="-1" autocomplete="off" aria-hidden="true">
         <div id="turnstile-box"></div>
         <p class="error" id="add-error"></p>
-        <div class="dlg-actions">
-          <button type="button" class="ghost" id="btn-repick">Ubah lokasi</button>
-          <button type="submit" class="primary">Kirim</button>
-        </div>
+        <button type="submit" class="btn primary wide">Pin sekarang</button>
+        <p class="small muted center">Anonim. Tanpa nama, email, atau nomor HP. Titik digeser ±100 m. <a href="#" id="btn-repick">Ubah lokasi</a></p>
       </div>
 
-      <div class="step" data-step="otp" hidden>
-        <p>Kami mengirim kode 6 digit ke emailmu. Masukkan di sini:</p>
-        <input name="code" class="otp" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="••••••">
-        <p class="devcode small" id="devcode" hidden></p>
-        <p class="error" id="otp-error"></p>
-        <div class="dlg-actions">
-          <button type="button" class="ghost" id="btn-resend">Kirim ulang</button>
-          <button type="button" class="primary" id="btn-verify">Verifikasi</button>
-        </div>
-      </div>
-
-      <div class="step" data-step="proof" hidden>
-        <h3 id="done-title">Terima kasih! ✅</h3>
-        <p id="done-msg"></p>
-        <div class="proof-box">
-          <b>Opsional: dapatkan lencana “Bukti dicek”</b>
-          <p class="small">Unggah kuitansi, kontrak, atau bukti transfer sewa. <b>Tutup/blur nama, NIK, nomor rekening, dan alamat lengkap</b> sebelum mengunggah. File hanya dilihat admin dan <b>langsung dihapus</b> setelah dicek.</p>
-          <input type="file" id="proof-file" accept="image/jpeg,image/png,image/webp,application/pdf">
-          <p class="error" id="proof-error"></p>
-        </div>
-        <div class="dlg-actions">
-          <button type="button" class="ghost" data-close>Selesai</button>
-          <button type="button" class="primary" id="btn-proof">Unggah bukti</button>
+      <div class="step" data-step="done" hidden>
+        <div class="done-emoji">🎉</div>
+        <h3 class="center">Terima kasih!</h3>
+        <p id="done-msg" class="center"></p>
+        <div class="row2">
+          <a class="btn wa" id="btn-share-wa2" target="_blank" rel="noopener">Ajak teman di WhatsApp</a>
+          <button type="button" class="btn primary" data-close>Lihat peta</button>
         </div>
       </div>
     </form>
+  </dialog>
+
+  <!-- Filters -->
+  <dialog id="dlg-filter">
+    <div class="dlg-head"><h2>Filter</h2><button class="x" data-close aria-label="Tutup">&times;</button></div>
+    <div class="field"><span class="lbl">Wilayah</span><div class="chips" id="region-chips"></div></div>
+    <div class="field"><span class="lbl">Jenis hunian</span><div class="chips" id="type-chips"></div></div>
+    <div class="field"><span class="lbl">Kamar tidur</span><div class="chips" id="bed-chips"></div></div>
+    <div class="field"><span class="lbl">Maksimal per bulan</span><div class="chips" id="max-chips"></div></div>
+    <label class="toggle"><input type="checkbox" id="f-direct"><span>Hanya yang langsung pemilik (tanpa makelar)</span></label>
+    <button class="btn primary wide" id="filter-apply" data-close>Tampilkan</button>
+    <p class="center"><a href="#" id="filter-clear" class="small">Hapus semua filter</a></p>
+  </dialog>
+
+  <!-- Averages / info -->
+  <dialog id="dlg-info">
+    <div class="dlg-head"><h2>Harga rata-rata</h2><button class="x" data-close aria-label="Tutup">&times;</button></div>
+    <p class="small muted">Median sewa per bulan dari data penyewa di peta (harga tahunan dibagi 12). Ketuk wilayah untuk melihatnya di peta.</p>
+    <div id="stats"></div>
+    <div id="broker-box"></div>
+    <section id="ref-box" hidden>
+      <h3>Referensi publik</h3>
+      <p class="muted small">Angka dari laporan/berita yang dipublikasikan, <b>bukan</b> data penyewa di peta ini. Pembanding sampai data penyewa cukup.</p>
+      <div id="ref-list"></div>
+    </section>
+    <a id="promo" class="promo" hidden target="_blank" rel="noopener"></a>
   </dialog>
 
   <!-- Fair-rent checker -->
@@ -204,54 +183,47 @@
     <form id="form-check" novalidate>
       <div class="dlg-head">
         <h2>Cek harga wajar</h2>
-        <button type="button" class="x" data-close>&times;</button>
+        <button type="button" class="x" data-close aria-label="Tutup">&times;</button>
       </div>
-      <p class="muted small">Bandingkan harga sewa (yang ditawarkan atau yang kamu bayar) dengan data penyewa terverifikasi. Tidak disimpan, tanpa email.</p>
+      <p class="muted small">Ditawari harga sewa? Bandingkan dengan yang dibayar penyewa lain. Tidak disimpan.</p>
       <div class="grid2">
-        <label>Kecamatan*
-          <select name="kecamatan" id="check-kec" required></select>
-        </label>
-        <label>Jenis hunian*
+        <label class="field"><span class="lbl">Kecamatan*</span><select name="kecamatan" id="check-kec" required></select></label>
+        <label class="field"><span class="lbl">Jenis hunian*</span>
           <select name="type" required>
             <option value="kos">Kos</option><option value="kontrakan">Kontrakan</option>
             <option value="apartemen">Apartemen</option><option value="rumah">Rumah</option>
           </select>
         </label>
-        <label>Kamar tidur*
+        <label class="field"><span class="lbl">Kamar tidur*</span>
           <select name="bedrooms">
-            <option value="0">Studio / 1 ruang</option><option value="1" selected>1</option><option value="2">2</option><option value="3">3+</option>
+            <option value="0">Studio</option><option value="1" selected>1</option><option value="2">2</option><option value="3">3+</option>
           </select>
         </label>
-        <label>Harga (Rp)*
-          <input name="price" inputmode="numeric" placeholder="cth. 2.500.000" required>
-        </label>
-        <label>Per
+        <label class="field"><span class="lbl">Per</span>
           <select name="period"><option value="bulan">Bulan</option><option value="tahun">Tahun</option></select>
         </label>
       </div>
+      <label class="field"><span class="lbl">Harga (Rp)*</span><input name="price" inputmode="numeric" placeholder="cth. 2.500.000" required></label>
       <p class="error" id="check-error"></p>
-      <div class="dlg-actions"><button class="primary" type="submit">Cek</button></div>
+      <button class="btn primary wide" type="submit">Cek</button>
       <div id="check-result" class="check-result" hidden></div>
     </form>
   </dialog>
 
-  <!-- About dialog -->
+  <!-- About -->
   <dialog id="dlg-about">
-    <div class="dlg-head"><h2>Tentang Sewa Jakarta</h2><button class="x" data-close>&times;</button></div>
+    <div class="dlg-head"><h2>Tentang Sewa Jakarta</h2><button class="x" data-close aria-label="Tutup">&times;</button></div>
     <div class="prose">
-      <p>Harga sewa di Jakarta sering “digoreng” makelar. Situs ini mengumpulkan harga yang <b>benar-benar dibayar</b> penyewa, supaya kamu bisa menawar dengan data — dan, kalau bisa, sewa langsung ke pemilik.</p>
-      <h4>Cara verifikasi</h4>
-      <ol>
-        <li><b>Kirim tanpa ribet</b> — data bisa langsung dikirim anonim. Ada cek bot otomatis (Cloudflare Turnstile) dan batas kiriman per jaringan.</li>
-        <li><b>Lencana ✓ (opsional)</b> — konfirmasi lewat kode email untuk lencana “Terverifikasi”. Email lalu dihapus; kami hanya menyimpan hash-nya.</li>
-        <li><b>Cek otomatis</b> — harga di luar rentang wajar ditolak; harga 3× di atas/bawah median area masuk antrean review admin.</li>
-        <li><b>Batas kiriman</b> — maksimal 3 data per email dan 5 per jaringan per hari. Email sementara ditolak.</li>
-        <li><b>Laporan komunitas</b> — pin anonim disembunyikan setelah 2 laporan dari orang berbeda (pin terverifikasi: 3), lalu dicek admin. Pin yang pernah dilaporkan tidak dihitung dalam statistik.</li>
-        <li><b>Statistik tahan troll</b> — 10% harga paling ekstrem di tiap ujung dibuang sebelum menghitung median, dan “Cek harga wajar” butuh minimal 5 data serupa.</li>
-        <li><b>Bukti dokumen (opsional)</b> — penyewa bisa unggah kuitansi/kontrak yang sudah diblur. Admin mengecek, memberi lencana <span class="badge proof">Bukti dicek</span>, lalu file dihapus.</li>
-      </ol>
+      <p>Harga sewa di Jakarta sering “digoreng” makelar. Di sini penyewa membagikan harga yang <b>benar-benar dibayar</b>, supaya semua orang bisa menawar dengan data — dan sewa langsung ke pemilik.</p>
+      <h4>Bagaimana data tetap jujur?</h4>
+      <ul>
+        <li><b>Tanpa ribet</b>: siapa pun bisa menambah sewa secara anonim, tanpa login.</li>
+        <li><b>Laporkan yang palsu</b>: tiap pin punya tombol “Laporkan”. Pin yang dilaporkan 3 orang otomatis hilang.</li>
+        <li><b>Cek otomatis</b>: harga tidak masuk akal ditolak; harga 3× di atas/bawah rata-rata area diberi label “harga tidak biasa” dan tidak dihitung.</li>
+        <li><b>Anti-spam</b>: maksimal 10 kiriman per jaringan per hari, plus cek bot dari Cloudflare.</li>
+      </ul>
       <h4>Privasi</h4>
-      <p>Titik di peta digeser acak ±100 m. Kami tidak menampilkan email, nomor HP, atau nomor unit.</p>
+      <p>Titik di peta digeser acak ±100 m. Kami tidak meminta nama, email, nomor HP, atau nomor unit.</p>
       <p class="small muted">Data bersifat laporan pengguna. Gunakan sebagai acuan, bukan penawaran resmi.</p>
     </div>
   </dialog>
