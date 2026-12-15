@@ -16,6 +16,7 @@
     </div>
     <div class="top-actions">
       <button class="ghost" id="btn-about">Tentang</button>
+      <button id="btn-check">Cek harga wajar</button>
       <button class="primary" id="btn-add">+ Tambah sewa saya</button>
     </div>
   </header>
@@ -58,6 +59,11 @@
       </section>
 
       <section id="broker-box"></section>
+      <section id="ref-box" hidden>
+        <h3>Referensi publik</h3>
+        <p class="muted small">Angka dari laporan/berita yang dipublikasikan, <b>bukan</b> data penyewa di peta ini. Dipakai sebagai pembanding sampai data penyewa cukup.</p>
+        <div id="ref-list"></div>
+      </section>
       <a id="promo" class="promo" hidden target="_blank" rel="noopener"></a>
 
       <footer class="small muted">
@@ -153,6 +159,7 @@
           <span class="small muted">Hanya untuk kode verifikasi. Dihapus setelah terverifikasi, tidak pernah ditampilkan.</span>
         </label>
         <input name="website" class="hp" tabindex="-1" autocomplete="off" aria-hidden="true">
+        <div id="turnstile-box"></div>
         <p class="error" id="add-error"></p>
         <div class="dlg-actions">
           <button type="button" class="ghost" id="btn-repick">Ubah lokasi</button>
@@ -185,6 +192,42 @@
           <button type="button" class="primary" id="btn-proof">Unggah bukti</button>
         </div>
       </div>
+    </form>
+  </dialog>
+
+  <!-- Fair-rent checker -->
+  <dialog id="dlg-check">
+    <form id="form-check" novalidate>
+      <div class="dlg-head">
+        <h2>Cek harga wajar</h2>
+        <button type="button" class="x" data-close>&times;</button>
+      </div>
+      <p class="muted small">Bandingkan harga sewa (yang ditawarkan atau yang kamu bayar) dengan data penyewa terverifikasi. Tidak disimpan, tanpa email.</p>
+      <div class="grid2">
+        <label>Kecamatan*
+          <select name="kecamatan" id="check-kec" required></select>
+        </label>
+        <label>Jenis hunian*
+          <select name="type" required>
+            <option value="kos">Kos</option><option value="kontrakan">Kontrakan</option>
+            <option value="apartemen">Apartemen</option><option value="rumah">Rumah</option>
+          </select>
+        </label>
+        <label>Kamar tidur*
+          <select name="bedrooms">
+            <option value="0">Studio / 1 ruang</option><option value="1" selected>1</option><option value="2">2</option><option value="3">3+</option>
+          </select>
+        </label>
+        <label>Harga (Rp)*
+          <input name="price" inputmode="numeric" placeholder="cth. 2.500.000" required>
+        </label>
+        <label>Per
+          <select name="period"><option value="bulan">Bulan</option><option value="tahun">Tahun</option></select>
+        </label>
+      </div>
+      <p class="error" id="check-error"></p>
+      <div class="dlg-actions"><button class="primary" type="submit">Cek</button></div>
+      <div id="check-result" class="check-result" hidden></div>
     </form>
   </dialog>
 

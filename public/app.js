@@ -176,8 +176,18 @@ function renderBroker(list) {
     ${medFee ? `<br>Median fee makelar: <b>${rp(medFee)}</b>.` : ''}<br><span class="small">Bagikan datamu agar lebih banyak orang bisa sewa langsung.</span></div>`;
 }
 
+function renderRefs() {
+  const refs = state.refs || [];
+  $('#ref-box').hidden = !refs.length;
+  const area = (r) => r.area || (r.region === 'jakarta' ? 'DKI Jakarta' : state.cfg.regions[r.region]?.name);
+  $('#ref-list').innerHTML = refs.map((r) => `<div class="ref-item"><b>${esc(state.cfg.types[r.type])}${r.bedrooms ? ` · ${r.bedrooms === '0' ? 'studio' : r.bedrooms + ' KT'}` : ''} · ${esc(area(r))}</b>
+    ${r.unit === 'm2' ? `${rp(r.low)}/m²/bulan` : `${r.high !== r.low ? `${rp(r.low)} – ${rp(r.high)}` : `rata-rata ${rp(r.low)}`}/bulan`}${r.basis === 'asking' ? ' <span class="muted">(harga penawaran)</span>' : ''}<br>
+    <a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.source)} · ${esc(r.period)}</a></div>`).join('');
+}
+
 async function refresh(fit = false) {
-  [state.rents, state.stats] = await Promise.all([api('/api/rents'), api('/api/stats')]);
+  [state.rents, state.stats, state.refs] = await Promise.all([api('/api/rents'), api('/api/stats'), api('/api/benchmarks').catch(() => [])]);
+  renderRefs();
   $('#demo-banner').hidden = !(state.rents.length && state.rents.every((r) => r.is_demo));
   renderStats(); render(fit);
 }
@@ -203,6 +213,7 @@ function onMapClick(lat, lng) {
   $('#loc-label').textContent = `📍 Kec. ${loc.name}, ${state.cfg.regions[loc.region].name}`;
   showStep('form'); $('#add-error').textContent = '';
   dlgAdd.showModal();
+  mountTurnstile().catch(() => {});
 }
 
 form.addEventListener('submit', async (e) => {
@@ -211,14 +222,14 @@ form.addEventListener('submit', async (e) => {
   const body = Object.fromEntries([...fd.entries()].filter(([k]) => k !== 'includes' && k !== 'code'));
   body.includes = fd.getAll('includes');
   body.price = digits(body.price); body.broker_fee = digits(body.broker_fee);
-  Object.assign(body, { lat: state.pick.lat, lng: state.pick.lng });
+  Object.assign(body, { lat: state.pick.lat, lng: state.pick.lng, turnstile: turnstileToken });
   const btn = $('button[type=submit]', form); btn.disabled = true; $('#add-error').textContent = '';
   try {
     const r = await api('/api/rents', { method: 'POST', body: JSON.stringify(body) });
     state.sub = { id: r.id };
     showDevCode(r.devCode);
     showStep('otp'); $('input[name=code]', form).focus();
-  } catch (err) { $('#add-error').textContent = err.message; }
+  } catch (err) { $('#add-error').textContent = err.message; if (turnstileId !== null) { window.turnstile.reset(turnstileId); turnstileToken = null; } }
   finally { btn.disabled = false; }
 });
 
@@ -296,6 +307,78 @@ function chooseResult(i) {
     <button class="primary small add-here" data-add-here="${i}">+ Tambah sewa di lokasi ini</button></div>`);
 }
 
+// ---------- fair-rent checker ----------
+const VERDICT = {
+  murah: ['Di bawah rata-rata 👍', 'Lebih murah dari kebanyakan sewa serupa.'],
+  wajar: ['Wajar', 'Sesuai kisaran umum untuk hunian serupa.'],
+  tinggi: ['Agak tinggi', 'Lebih mahal dari kebanyakan. Coba tawar, atau tanya apa saja yang sudah termasuk.'],
+  mahal: ['Mahal ⚠️', 'Jauh di atas kebanyakan sewa serupa. Tanyakan alasannya sebelum setuju.'],
+};
+
+function fillKecamatan() {
+  const sel = $('#check-kec');
+  if (sel.options.length) return;
+  sel.innerHTML = '<option value="">Pilih kecamatan…</option>' + Object.entries(state.cfg.regions).map(([k, r]) =>
+    `<optgroup label="${esc(r.name)}">${state.cfg.kecamatan.filter((x) => x.region === k)
+      .map((x) => `<option value="${esc(x.name)}">${esc(x.name)}</option>`).join('')}</optgroup>`).join('');
+}
+
+function renderCheck(r) {
+  const box = $('#check-result'); box.hidden = false;
+  const what = `${state.cfg.types[r.type]}${r.type === 'kos' ? '' : ` · ${r.bedrooms === '0' ? 'studio' : r.bedrooms + ' KT'}`}`;
+  const share = '<button type="button" class="small" id="check-share">+ Bagikan harga sewamu juga</button>';
+  if (r.source === 'none') {
+    box.innerHTML = `<div class="verdict">Belum cukup data</div>
+      <p class="small">Baru ada ${r.n} data ${esc(what)} terverifikasi di seluruh Jakarta. Kami butuh minimal ${r.needed} data serupa sebelum bisa menilai, supaya satu data aneh tidak menentukan harga “wajar”.</p>
+      <p class="small">Bantu lengkapi: bagikan harga sewamu (anonim, 1 menit).</p>${share}`;
+    return;
+  }
+  if (r.source === 'benchmark') {
+    const refArea = esc(r.ref.area || state.cfg.regions[r.ref.region]?.name || 'DKI Jakarta');
+    const src = `Sumber: <a href="${esc(r.ref.url)}" target="_blank" rel="noopener">${esc(r.ref.source)}</a>, ${esc(r.ref.period)}${r.ref.basis === 'asking' ? ' (harga penawaran)' : ''}.${r.ref.note ? ` <span class="muted">${esc(r.ref.note)}</span>` : ''}`;
+    const head = r.verdict === 'banding'
+      ? `<div class="verdict wajar">${Math.abs(r.diffPct)}% ${r.diffPct >= 0 ? 'di atas' : 'di bawah'} rata-rata publik</div>
+         <p class="small">Rata-rata ${esc(what)} di ${refArea}: <b>${rp(r.ref.low)}</b>/bulan. Ini hanya satu angka rata-rata, jadi belum bisa menilai murah/mahal.</p>`
+      : `<div class="verdict ${r.verdict}">${VERDICT[r.verdict][0]}</div><p class="small">${VERDICT[r.verdict][1]}</p>
+         <p class="small">Kisaran ${esc(what)} di ${refArea}: <b>${rp(r.ref.low)} – ${rp(r.ref.high)}</b>/bulan.</p>`;
+    box.innerHTML = `${head}<div class="ref-note"><b>Berdasarkan referensi publik</b>, belum dari data penyewa (baru ${r.n} data terverifikasi). ${src}</div>${share}`;
+    return;
+  }
+  const [title, msg] = VERDICT[r.verdict];
+  const span = Math.max(r.p90 - r.p10, 1);
+  const pos = Math.min(100, Math.max(0, ((r.monthly - r.p10) / span) * 100));
+  box.innerHTML = `<div class="verdict ${r.verdict}">${title}</div>
+    <p class="small">${msg} Harga ${rp(r.monthly)}/bulan lebih mahal dari <b>${r.percentile}%</b> ${esc(what)} di ${esc(r.area)}.</p>
+    <div class="scale"><span class="you ${pos > 85 ? 'edge-r' : pos < 15 ? 'edge-l' : ''}" style="left:${pos}%"></span></div>
+    <div class="scale-labels"><span>${rp(r.p10)}</span><span>${rp(r.p90)}</span></div>
+    <div class="facts"><div>Tengah (median)<b>${rp(r.median)}</b></div><div>Kisaran umum<b>${rp(r.p25)}–${rp(r.p75)}</b></div><div>Dibanding<b>${r.n} data</b></div></div>
+    <p class="muted small">Dari data penyewa terverifikasi${r.level === 'kecamatan' ? '' : ` (data di Kec. ${esc(r.kecamatan)} belum cukup, jadi dibandingkan dengan ${esc(r.area)})`}. Harga tahunan dibagi 12.</p>${share}`;
+}
+
+async function runCheck(e) {
+  e.preventDefault();
+  const f = new FormData($('#form-check'));
+  $('#check-error').textContent = '';
+  if (!f.get('kecamatan')) { $('#check-error').textContent = 'Pilih kecamatan.'; return; }
+  if (!digits(f.get('price'))) { $('#check-error').textContent = 'Masukkan harga.'; return; }
+  const qs = new URLSearchParams({ kecamatan: f.get('kecamatan'), type: f.get('type'), bedrooms: f.get('bedrooms'), price: digits(f.get('price')), period: f.get('period') });
+  try { renderCheck(await api('/api/check?' + qs)); } catch (err) { $('#check-error').textContent = err.message; }
+}
+
+// ---------- Turnstile (bot check) ----------
+let turnstileId = null, turnstileToken = null;
+async function mountTurnstile() {
+  const key = state.cfg.turnstileSiteKey; if (!key) return;
+  if (!window.turnstile) {
+    await loadScript('https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit');
+  }
+  if (turnstileId !== null) { window.turnstile.reset(turnstileId); turnstileToken = null; return; }
+  turnstileId = window.turnstile.render('#turnstile-box', {
+    sitekey: key, language: 'id', appearance: 'interaction-only',
+    callback: (t) => { turnstileToken = t; }, 'expired-callback': () => { turnstileToken = null; },
+  });
+}
+
 // ---------- wiring ----------
 function wire() {
   document.addEventListener('click', async (e) => {
@@ -325,6 +408,10 @@ function wire() {
   ['#f-bed', '#f-max', '#f-proof', '#f-direct'].forEach((s) => $(s).addEventListener('change', () => render()));
   $('#btn-add').onclick = () => { resetForm(); startPick(); };
   $('#search').addEventListener('submit', (e) => { e.preventDefault(); runSearch(); });
+  $('#btn-check').onclick = () => { fillKecamatan(); $('#check-result').hidden = true; $('#dlg-check').showModal(); };
+  $('#form-check').addEventListener('submit', runCheck);
+  $('#form-check').price.addEventListener('input', (e) => { const d = digits(e.target.value); e.target.value = d ? Number(d).toLocaleString('id') : ''; });
+  $('#dlg-check').addEventListener('click', (e) => { if (e.target.id === 'check-share') { $('#dlg-check').close(); resetForm(); startPick(); } });
   $('#search-results').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.dataset.result) chooseResult(+e.target.dataset.result); });
   $('#search-q').addEventListener('keydown', (e) => { if (e.key === 'Escape') closeResults(); });
   $('#btn-repick').onclick = startPick;

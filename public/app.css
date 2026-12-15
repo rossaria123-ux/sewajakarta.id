@@ -110,4 +110,20 @@ legend { font-size: .85rem; font-weight: 600; padding: 0 .3rem; }
 .search-results .attrib { font-size: .7rem; color: var(--muted); text-align: right; padding: .2rem .4rem 0; cursor: default; }
 .search-results .attrib:hover { background: none; }
 .pop .add-here { margin-top: .5rem; width: 100%; }
+.check-result { border-top: 1px solid var(--line); padding-top: .9rem; display: flex; flex-direction: column; gap: .6rem; }
+.verdict { font-size: 1.25rem; font-weight: 700; }
+.verdict.murah { color: var(--ok); } .verdict.wajar { color: #1d4f91; } .verdict.tinggi { color: var(--warn); } .verdict.mahal { color: #b42318; }
+.scale { position: relative; height: 10px; border-radius: 999px; background: linear-gradient(90deg, #1f8a4c 0%, #1d4f91 40%, #1d4f91 60%, #b7791f 80%, #b42318 100%); margin: .6rem 0 1.4rem; }
+.scale .you { position: absolute; top: -5px; width: 4px; height: 20px; background: var(--ink); border-radius: 2px; transform: translateX(-2px); }
+.scale .you::after { content: 'Kamu'; position: absolute; top: 22px; left: 50%; transform: translateX(-50%); font-size: .72rem; font-weight: 600; white-space: nowrap; }
+.scale .you.edge-r::after { left: auto; right: 0; transform: none; }
+.scale .you.edge-l::after { left: 0; transform: none; }
+.scale-labels { display: flex; justify-content: space-between; font-size: .72rem; color: var(--muted); margin-top: -1rem; }
+.facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: .4rem; font-size: .82rem; }
+.facts div { background: #f6f5f1; border-radius: 8px; padding: .45rem .5rem; } .facts b { display: block; font-size: .95rem; }
+.ref-note { font-size: .8rem; background: #eef6ff; border: 1px solid #cfe2fb; border-radius: 8px; padding: .5rem .6rem; }
+.ref-item { border-left: 3px solid #cfe2fb; padding: .35rem .6rem; margin-bottom: .45rem; font-size: .82rem; }
+.ref-item b { display: block; }
+.ref-item a { color: var(--muted); font-size: .75rem; }
+#turnstile-box:empty { display: none; }
 [hidden] { display: none !important; }
