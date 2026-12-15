@@ -74,6 +74,9 @@ CREATE TABLE IF NOT EXISTS reports (
 );
 `);
 
+// Migration: rows can now be anonymous (no email). Existing rows were email-based.
+try { db.exec('ALTER TABLE rents ADD COLUMN verified INTEGER NOT NULL DEFAULT 1'); } catch { /* already exists */ }
+
 // ---------- helpers ----------
 const now = () => Date.now();
 const DAY = 86400000;
@@ -119,7 +122,7 @@ function publicRow(r) {
     deposit_months: r.deposit_months, furnished: r.furnished, size_m2: r.size_m2,
     includes: r.includes ? r.includes.split(',') : [], building: r.building, note: r.note,
     via_broker: r.via_broker, broker_fee: r.broker_fee, move_in_year: r.move_in_year,
-    trust: r.proof_status === 'approved' ? 'bukti' : 'email', is_demo: !!r.is_demo,
+    trust: r.proof_status === 'approved' ? 'bukti' : r.verified ? 'email' : 'anonim', is_demo: !!r.is_demo,
   };
 }
 
@@ -147,15 +150,25 @@ function issueOtp(id, email) {
   return sendOtpEmail(email, code).then(() => code);
 }
 
-// Automated sanity checks run once the email is verified.
+// ---------- data quality ----------
+// Pins anyone has reported are left out of all statistics, even while still visible.
+const CLEAN = `status='visible' AND id NOT IN (SELECT rent_id FROM reports)`;
+// Trim the extreme 10% at each end once there's enough data, so a few trolls barely move medians.
+function trimmed(values) {
+  const v = [...values].sort((a, b) => a - b);
+  if (v.length < 10) return v;
+  const k = Math.floor(v.length * 0.1);
+  return v.slice(k, v.length - k);
+}
+
+// Outlier check against clean peers. Anonymous pins get a tighter band than email-verified ones.
 function autoCheck(r) {
-  const peers = db.prepare(`SELECT rent_monthly FROM rents
-    WHERE status='visible' AND type=? AND region=? AND bedrooms=? AND id<>?`)
+  const peers = db.prepare(`SELECT rent_monthly FROM rents WHERE ${CLEAN} AND type=? AND region=? AND bedrooms=? AND id<>?`)
     .all(r.type, r.region, r.bedrooms, r.id).map((x) => x.rent_monthly);
   if (peers.length >= 5) {
-    const m = median(peers);
-    if (r.rent_monthly > m * 3) return `3x di atas median area (${m})`;
-    if (r.rent_monthly < m / 3) return `3x di bawah median area (${m})`;
+    const m = median(peers), f = r.verified ? 3 : 2.5;
+    if (r.rent_monthly > m * f) return `${f}x di atas median area (${m})`;
+    if (r.rent_monthly < m / f) return `${f}x di bawah median area (${m})`;
   }
   return null;
 }
@@ -201,16 +214,19 @@ function validateSubmission(b) {
   if (year != null && !(year >= thisYear - 5 && year <= thisYear + 1)) bad(`Tahun masuk harus ${thisYear - 5}–${thisYear + 1}`);
   const brokerFee = int(b.broker_fee);
   if (brokerFee != null && !(brokerFee >= 0 && brokerFee <= 500_000_000)) bad('Fee makelar tidak valid');
+  // Email is optional: without it the pin goes up instantly as "anonim"; with it, it earns the ✓ badge.
   const email = String(b.email || '').trim().toLowerCase();
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email) || email.length > 200) bad('Email tidak valid');
-  if (DISPOSABLE.has(email.split('@')[1])) bad('Gunakan email asli, bukan email sementara.');
+  if (email) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email) || email.length > 200) bad('Email tidak valid');
+    if (DISPOSABLE.has(email.split('@')[1])) bad('Gunakan email asli, bukan email sementara.');
+  }
   const includes = (Array.isArray(b.includes) ? b.includes : []).filter((x) => INCLUDES.includes(x));
   return {
     region: loc.region, kecamatan: loc.name, lat, lng, type, bedrooms, price, period, rent_monthly,
     deposit_months: deposit, furnished: FURNISHED.includes(b.furnished) ? b.furnished : null,
     size_m2: size, includes: includes.join(',') || null, building: text(b.building, 80),
     note: text(b.note, 280), via_broker: b.via_broker === true || b.via_broker === '1' ? 1 : b.via_broker === false || b.via_broker === '0' ? 0 : null,
-    broker_fee: brokerFee, move_in_year: year, email,
+    broker_fee: brokerFee, move_in_year: year, email: email || null,
   };
 }
 
@@ -226,6 +242,7 @@ route('GET', '/api/config', () => ({
   regions: REGIONS, kecamatan: KECAMATAN, types: Object.fromEntries(Object.entries(TYPES).map(([k, v]) => [k, v.label])),
   emailMode: EMAIL_ENABLED ? 'email' : 'dev',
   turnstileSiteKey: TURNSTILE?.site || null,
+  donateUrl: /^https:\/\//.test(env.DONATE_URL || '') ? env.DONATE_URL : null,
 }));
 
 // ---------- place search (OpenStreetMap Nominatim, proxied + cached) ----------
@@ -297,7 +314,7 @@ route('GET', '/api/check', ({ url }) => {
   if (!kec) bad('Pilih kecamatan');
 
   const bucket = bedBucket(type, bedrooms);
-  const all = db.prepare(`SELECT region, kecamatan, bedrooms, rent_monthly FROM rents WHERE status='visible' AND type=?`).all(type)
+  const all = db.prepare(`SELECT region, kecamatan, bedrooms, rent_monthly FROM rents WHERE ${CLEAN} AND type=?`).all(type)
     .filter((r) => bedBucket(type, r.bedrooms) === bucket);
   const levels = [
     { level: 'kecamatan', label: `Kec. ${kec.name}`, rows: all.filter((r) => r.kecamatan === kec.name) },
@@ -307,7 +324,7 @@ route('GET', '/api/check', ({ url }) => {
   const base = { type, bedrooms: bucket, monthly, kecamatan: kec.name, region: kec.region };
   const used = levels.find((l) => l.rows.length >= MIN_COMPARABLES);
   if (used) {
-    const v = used.rows.map((r) => r.rent_monthly).sort((a, b) => a - b);
+    const v = trimmed(used.rows.map((r) => r.rent_monthly));
     const below = v.filter((x) => x < monthly).length, equal = v.filter((x) => x === monthly).length;
     const pct = Math.round(((below + equal / 2) / v.length) * 100);
     return {
@@ -339,15 +356,23 @@ route('GET', '/api/rents', () => {
 });
 
 route('GET', '/api/stats', () => {
-  const rows = db.prepare(`SELECT region, kecamatan, type, rent_monthly FROM rents WHERE status='visible'`).all();
-  const out = {};
+  const rows = db.prepare(`SELECT region, kecamatan, type, rent_monthly, via_broker FROM rents WHERE ${CLEAN}`).all();
+  const known = rows.filter((x) => x.via_broker != null);
+  const out = {
+    _totals: {
+      count: db.prepare(`SELECT COUNT(*) n FROM rents WHERE status='visible'`).get().n,
+      monthlySum: rows.reduce((a, x) => a + x.rent_monthly, 0),
+      directPct: known.length ? Math.round((known.filter((x) => x.via_broker === 0).length / known.length) * 100) : null,
+      kecamatan: new Set(rows.map((x) => x.kecamatan)).size,
+    },
+  };
   for (const reg of Object.keys(REGIONS)) {
     const r = rows.filter((x) => x.region === reg);
     out[reg] = {
       count: r.length,
       byType: Object.fromEntries(Object.keys(TYPES).map((t) => {
         const v = r.filter((x) => x.type === t).map((x) => x.rent_monthly);
-        return [t, { count: v.length, median: median(v) }];
+        return [t, { count: v.length, median: median(trimmed(v)) }];
       })),
     };
   }
@@ -357,22 +382,36 @@ route('GET', '/api/stats', () => {
 route('POST', '/api/rents', async ({ body, ip }) => {
   const d = validateSubmission(body);
   await verifyTurnstile(body.turnstile, ip);
-  const ipHash = hmac('ip:' + ip), emailHash = hmac('email:' + d.email);
+  const ipHash = hmac('ip:' + ip);
   const recentIp = db.prepare('SELECT COUNT(*) n FROM rents WHERE ip_hash=? AND created_at>?').get(ipHash, now() - DAY).n;
   if (recentIp >= 5) throw new HttpError(429, 'Terlalu banyak kiriman dari jaringan ini hari ini. Coba lagi besok.');
-  const byEmail = db.prepare(`SELECT lat, lng, type FROM rents WHERE email_hash=? AND status<>'hidden'`).all(emailHash);
-  if (byEmail.length >= 3) bad('Satu email maksimal 3 data sewa.');
-  if (byEmail.some((x) => x.type === d.type && distanceKm(x.lat, x.lng, d.lat, d.lng) < 0.05)) bad('Kamu sudah mengirim data untuk lokasi ini.');
+  // Same network posting the same type at the same spot again = duplicate.
+  const mine = db.prepare(`SELECT lat, lng, type FROM rents WHERE ip_hash=? AND status<>'hidden' AND created_at>?`).all(ipHash, now() - 30 * DAY);
+  if (mine.some((x) => x.type === d.type && distanceKm(x.lat, x.lng, d.lat, d.lng) < 0.05)) bad('Kamu sudah mengirim data untuk lokasi ini.');
+  const emailHash = d.email ? hmac('email:' + d.email) : 'anon:' + ipHash;
+  if (d.email) {
+    const byEmail = db.prepare(`SELECT lat, lng, type FROM rents WHERE email_hash=? AND status<>'hidden'`).all(emailHash);
+    if (byEmail.length >= 3) bad('Satu email maksimal 3 data sewa.');
+    if (byEmail.some((x) => x.type === d.type && distanceKm(x.lat, x.lng, d.lat, d.lng) < 0.05)) bad('Kamu sudah mengirim data untuk lokasi ini.');
+  }
 
   const id = newId();
   db.prepare(`INSERT INTO rents (id, created_at, region, kecamatan, lat, lng, type, bedrooms, price, period, rent_monthly,
-    deposit_months, furnished, size_m2, includes, building, note, via_broker, broker_fee, move_in_year, email, email_hash, ip_hash, status)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'unverified')`)
+    deposit_months, furnished, size_m2, includes, building, note, via_broker, broker_fee, move_in_year, email, email_hash, ip_hash, status, verified)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'unverified',?)`)
     .run(id, now(), d.region, d.kecamatan, d.lat, d.lng, d.type, d.bedrooms, d.price, d.period, d.rent_monthly,
       d.deposit_months, d.furnished, d.size_m2, d.includes, d.building, d.note, d.via_broker, d.broker_fee,
-      d.move_in_year, d.email, emailHash, ipHash);
-  const code = await issueOtp(id, d.email);
-  return { id, region: d.region, kecamatan: d.kecamatan, ...(EMAIL_ENABLED || IS_PROD ? {} : { devCode: code }) };
+      d.move_in_year, d.email, emailHash, ipHash, d.email ? 1 : 0);
+  if (d.email) {
+    const code = await issueOtp(id, d.email);
+    return { id, region: d.region, kecamatan: d.kecamatan, needsVerify: true, ...(EMAIL_ENABLED || IS_PROD ? {} : { devCode: code }) };
+  }
+  // Anonymous: goes live right away unless the outlier check holds it for review.
+  const flag = autoCheck(db.prepare('SELECT * FROM rents WHERE id=?').get(id));
+  const ownerToken = crypto.randomBytes(18).toString('base64url');
+  db.prepare('UPDATE rents SET status=?, flag_reason=?, owner_token_hash=? WHERE id=?')
+    .run(flag ? 'flagged' : 'visible', flag, hmac('owner:' + ownerToken), id);
+  return { id, region: d.region, kecamatan: d.kecamatan, needsVerify: false, status: flag ? 'flagged' : 'visible', ownerToken };
 });
 
 route('POST', '/api/rents/([\\w-]+)/resend', async ({ m }) => {
@@ -417,14 +456,25 @@ route('POST', '/api/rents/([\\w-]+)/proof', ({ m, body }) => {
 });
 
 route('POST', '/api/rents/([\\w-]+)/report', ({ m, body, ip }) => {
-  const r = db.prepare(`SELECT id FROM rents WHERE id=? AND status='visible'`).get(m[1]);
+  const r = db.prepare(`SELECT id, verified FROM rents WHERE id=? AND status='visible'`).get(m[1]);
   if (!r) throw new HttpError(404, 'Data tidak ditemukan');
   const ipHash = hmac('ip:' + ip);
   const todays = db.prepare('SELECT COUNT(*) n FROM reports WHERE ip_hash=? AND created_at>?').get(ipHash, now() - DAY).n;
   if (todays >= 10) throw new HttpError(429, 'Terlalu banyak laporan hari ini.'); // report-bomb guard
   db.prepare('INSERT OR IGNORE INTO reports VALUES (?,?,?,?)').run(r.id, ipHash, text(body.reason, 200), now());
   const n = db.prepare('SELECT COUNT(*) n FROM reports WHERE rent_id=?').get(r.id).n;
-  if (n >= 3) db.prepare(`UPDATE rents SET status='flagged', flag_reason=? WHERE id=?`).run(`${n} laporan komunitas`, r.id);
+  // Anonymous pins are hidden after 2 distinct reporters, email-verified ones after 3.
+  if (n >= (r.verified ? 3 : 2)) db.prepare(`UPDATE rents SET status='flagged', flag_reason=? WHERE id=?`).run(`${n} laporan komunitas`, r.id);
+  return { ok: true };
+});
+
+// The browser that posted a pin keeps its owner token and can delete it.
+route('POST', '/api/rents/([\\w-]+)/delete', ({ m, body }) => {
+  const r = db.prepare('SELECT * FROM rents WHERE id=?').get(m[1]);
+  if (!r || !r.owner_token_hash || hmac('owner:' + body.ownerToken) !== r.owner_token_hash) throw new HttpError(403, 'Tidak diizinkan');
+  if (r.proof_file) fs.rmSync(path.join(PROOFS, r.proof_file), { force: true });
+  db.prepare('DELETE FROM rents WHERE id=?').run(r.id);
+  db.prepare('DELETE FROM reports WHERE rent_id=?').run(r.id);
   return { ok: true };
 });
 
