@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { REGIONS, KECAMATAN, locate, distanceKm } from './lib/kecamatan.js';
+import { BENCHMARKS } from './lib/benchmarks.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
@@ -20,6 +21,8 @@ const IS_PROD = env.NODE_ENV === 'production';
 const SECRET = env.APP_SECRET || 'dev-secret-change-me';
 const ADMIN_TOKEN = env.ADMIN_TOKEN || (IS_PROD ? '' : 'admin-dev');
 const EMAIL_ENABLED = Boolean(env.RESEND_API_KEY && env.EMAIL_FROM);
+// Cloudflare Turnstile bot check: active only when both keys are set.
+const TURNSTILE = env.TURNSTILE_SITE_KEY && env.TURNSTILE_SECRET_KEY ? { site: env.TURNSTILE_SITE_KEY, secret: env.TURNSTILE_SECRET_KEY } : null;
 if (IS_PROD) {
   const missing = [!env.APP_SECRET && 'APP_SECRET', !env.ADMIN_TOKEN && 'ADMIN_TOKEN',
     !env.RESEND_API_KEY && 'RESEND_API_KEY', !env.EMAIL_FROM && 'EMAIL_FROM'].filter(Boolean);
@@ -157,6 +160,16 @@ function autoCheck(r) {
   return null;
 }
 
+async function verifyTurnstile(token, ip) {
+  if (!TURNSTILE) return;
+  if (!token) bad('Selesaikan cek keamanan (Turnstile) dulu.');
+  const res = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+    method: 'POST',
+    body: new URLSearchParams({ secret: TURNSTILE.secret, response: String(token), remoteip: ip }),
+  }).then((r) => r.json()).catch(() => null);
+  if (!res?.success) bad('Cek keamanan gagal. Muat ulang halaman dan coba lagi.');
+}
+
 // ---------- validation ----------
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 const bad = (msg) => { throw new HttpError(400, msg); };
@@ -212,6 +225,7 @@ route('GET', '/api/config', () => ({
   promo: env.PROMO_TEXT ? { text: env.PROMO_TEXT, url: env.PROMO_URL || null } : null,
   regions: REGIONS, kecamatan: KECAMATAN, types: Object.fromEntries(Object.entries(TYPES).map(([k, v]) => [k, v.label])),
   emailMode: EMAIL_ENABLED ? 'email' : 'dev',
+  turnstileSiteKey: TURNSTILE?.site || null,
 }));
 
 // ---------- place search (OpenStreetMap Nominatim, proxied + cached) ----------
@@ -259,6 +273,66 @@ route('GET', '/api/geocode', async ({ url, ip }) => {
   return v;
 });
 
+// ---------- "Is my rent fair?" checker ----------
+// Compares a price against verified entries of the same type/bedroom bucket, widening
+// from kecamatan -> city -> all Jakarta until there are enough comparables. Nothing is stored.
+const MIN_COMPARABLES = 5;
+const bedBucket = (type, b) => (type === 'kos' ? 'any' : b >= 3 ? '3+' : String(b));
+const percentile = (sorted, p) => {
+  if (!sorted.length) return null;
+  const i = (sorted.length - 1) * p, lo = Math.floor(i), hi = Math.ceil(i);
+  return Math.round(sorted[lo] + (sorted[hi] - sorted[lo]) * (i - lo));
+};
+
+route('GET', '/api/check', ({ url }) => {
+  const q = Object.fromEntries(url.searchParams);
+  const type = String(q.type || '');
+  if (!TYPES[type]) bad('Jenis hunian tidak valid');
+  const bedrooms = int(q.bedrooms);
+  if (!(bedrooms >= 0 && bedrooms <= 10)) bad('Jumlah kamar tidak valid');
+  const price = int(String(q.price || '').replace(/\D/g, ''));
+  if (!(price > 0)) bad('Masukkan harga sewa');
+  const monthly = q.period === 'tahun' ? Math.round(price / 12) : price;
+  const kec = KECAMATAN.find((k) => k.name === q.kecamatan);
+  if (!kec) bad('Pilih kecamatan');
+
+  const bucket = bedBucket(type, bedrooms);
+  const all = db.prepare(`SELECT region, kecamatan, bedrooms, rent_monthly FROM rents WHERE status='visible' AND type=?`).all(type)
+    .filter((r) => bedBucket(type, r.bedrooms) === bucket);
+  const levels = [
+    { level: 'kecamatan', label: `Kec. ${kec.name}`, rows: all.filter((r) => r.kecamatan === kec.name) },
+    { level: 'kota', label: REGIONS[kec.region].name, rows: all.filter((r) => r.region === kec.region) },
+    { level: 'jakarta', label: 'seluruh DKI Jakarta', rows: all },
+  ];
+  const base = { type, bedrooms: bucket, monthly, kecamatan: kec.name, region: kec.region };
+  const used = levels.find((l) => l.rows.length >= MIN_COMPARABLES);
+  if (used) {
+    const v = used.rows.map((r) => r.rent_monthly).sort((a, b) => a - b);
+    const below = v.filter((x) => x < monthly).length, equal = v.filter((x) => x === monthly).length;
+    const pct = Math.round(((below + equal / 2) / v.length) * 100);
+    return {
+      ...base, source: 'data', level: used.level, area: used.label, n: v.length, percentile: pct,
+      p10: percentile(v, 0.1), p25: percentile(v, 0.25), median: percentile(v, 0.5), p75: percentile(v, 0.75), p90: percentile(v, 0.9),
+      verdict: pct <= 25 ? 'murah' : pct < 75 ? 'wajar' : pct < 90 ? 'tinggi' : 'mahal',
+    };
+  }
+  // Not enough verified data yet: fall back to published reference ranges, if any.
+  const monthlyRefs = BENCHMARKS.filter((b) => (b.unit || 'month') === 'month' && b.type === type);
+  const ref = monthlyRefs.find((b) => b.region === kec.region) || monthlyRefs.find((b) => b.region === 'jakarta');
+  if (ref) {
+    const point = ref.low === ref.high;
+    return {
+      ...base, source: 'benchmark', n: levels[2].rows.length, ref,
+      // A single published average can't say what's "fair", so only report the difference.
+      diffPct: point ? Math.round((monthly / ref.low - 1) * 100) : null,
+      verdict: point ? 'banding' : monthly < ref.low ? 'murah' : monthly <= ref.high ? 'wajar' : monthly <= ref.high * 1.3 ? 'tinggi' : 'mahal',
+    };
+  }
+  return { ...base, source: 'none', n: levels[2].rows.length, needed: MIN_COMPARABLES };
+});
+
+route('GET', '/api/benchmarks', () => BENCHMARKS);
+
 route('GET', '/api/rents', () => {
   const rows = db.prepare(`SELECT * FROM rents WHERE status='visible' ORDER BY created_at DESC LIMIT 5000`).all();
   return rows.map(publicRow);
@@ -282,6 +356,7 @@ route('GET', '/api/stats', () => {
 
 route('POST', '/api/rents', async ({ body, ip }) => {
   const d = validateSubmission(body);
+  await verifyTurnstile(body.turnstile, ip);
   const ipHash = hmac('ip:' + ip), emailHash = hmac('email:' + d.email);
   const recentIp = db.prepare('SELECT COUNT(*) n FROM rents WHERE ip_hash=? AND created_at>?').get(ipHash, now() - DAY).n;
   if (recentIp >= 5) throw new HttpError(429, 'Terlalu banyak kiriman dari jaringan ini hari ini. Coba lagi besok.');
@@ -457,4 +532,5 @@ server.listen(PORT, () => {
   console.log(`Email: ${EMAIL_ENABLED ? 'Resend' : 'DEV MODE (codes printed here + shown in the form)'}`);
   if (!IS_PROD) console.log(`Admin panel: http://localhost:${PORT}/admin  (token: ${ADMIN_TOKEN})`);
   if (!env.GOOGLE_MAPS_API_KEY) console.log('No GOOGLE_MAPS_API_KEY set — falling back to OpenStreetMap tiles.');
+  console.log(`Turnstile bot check: ${TURNSTILE ? 'ON' : 'off (set TURNSTILE_SITE_KEY + TURNSTILE_SECRET_KEY)'}`);
 });
