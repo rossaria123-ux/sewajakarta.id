@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { REGIONS, KECAMATAN, locate, distanceKm } from './lib/kecamatan.js';
 import { BENCHMARKS } from './lib/benchmarks.js';
+import { makeAreaPages } from './lib/areas.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
@@ -452,6 +453,7 @@ const LISTING_CLEAN = `status='live' AND id NOT IN (SELECT listing_id FROM listi
 
 function siteUrl(req) {
   if (env.PUBLIC_URL) return env.PUBLIC_URL.replace(/\/$/, '');
+  if (IS_PROD) return 'https://sewajakarta.net'; // one canonical address for emails and Google
   const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'localhost:' + PORT);
   return `${IS_PROD ? 'https' : 'http'}://${host}`;
 }
@@ -675,6 +677,9 @@ function housekeeping() {
 housekeeping();
 setInterval(housekeeping, 3600_000).unref();
 
+// ---------- Google-readable area pages (/sewa, /sewa/<kecamatan>, sitemap, robots) ----------
+const areaPages = makeAreaPages({ db, CLEAN, LISTING_CLEAN, trimmed, percentile, REGIONS, KECAMATAN, TYPES, BENCHMARKS, distanceKm });
+
 // ---------- admin ----------
 function requireAdmin(req) {
   const tok = String(req.headers.authorization || '').replace(/^Bearer /, '');
@@ -758,6 +763,10 @@ const server = http.createServer(async (req, res) => {
       if (out?.raw) { res.writeHead(200, { ...headers, 'Content-Type': out.type, 'Cache-Control': 'no-store' }); return res.end(out.raw); }
       res.writeHead(200, { ...headers, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
       return res.end(JSON.stringify(out));
+    }
+    if (req.method === 'GET') {
+      const page = areaPages(url.pathname, siteUrl(req));
+      if (page) { res.writeHead(200, { ...headers, 'Content-Type': page.type, 'Cache-Control': 'public, max-age=600' }); return res.end(page.body); }
     }
     const photo = /^\/photos\/([\w-]+\.jpg)$/.exec(url.pathname);
     if (photo) {
