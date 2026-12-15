@@ -32,6 +32,58 @@ const FURN = { kosongan: 'Kosongan', semi: 'Semi-furnished', full: 'Full-furnish
 const INC = { listrik: 'Listrik', air: 'Air', wifi: 'WiFi', ac: 'AC', kebersihan: 'IPL/kebersihan', parkir: 'Parkir' };
 const bedShort = (r) => r.type === 'kos' ? 'Kos' : r.bedrooms === 0 ? 'Studio' : `${r.bedrooms}KT`;
 
+// Rail layer (data: OpenStreetMap contributors, baked into /transit.json).
+const RAIL = { mrt: { label: 'MRT', color: '#1d4ed8' }, lrt: { label: 'LRT', color: '#0f9d8a' }, krl: { label: 'KRL', color: '#d22630' }, ka: { label: 'Stasiun KA', color: '#d22630' } };
+
+// ---------- 🔥 hangout spots ----------
+let spotsOn = localStorage.getItem('sewajakarta.spots') !== '0';
+const fireSize = (v) => Math.round(Math.min(84, 22 + 11 * Math.log2(1 + v)));
+function spotHtmlPin(sp) {
+  const size = fireSize(sp.votes);
+  return `<div class="fire ${sp.votes >= 10 ? 'hot' : ''}" style="--s:${size}px"><span class="flame">🔥</span><b>${esc(sp.name)}</b>${sp.votes ? `<i>${sp.votes}</i>` : ''}</div>`;
+}
+function nearbyRent(sp, km = 2) {
+  const near = state.rents.filter((r) => !r.unusual && !r.reports && Math.hypot((r.lat - sp.lat) * 111, (r.lng - sp.lng) * 110) <= km);
+  return Object.entries(state.cfg.types).map(([k, n]) => { const v = near.filter((r) => r.type === k).map((r) => r.rent_monthly); return v.length ? [n, median(v), v.length] : null; }).filter(Boolean);
+}
+function spotPopupHtml(sp) {
+  const rents = nearbyRent(sp);
+  const avail = state.listings.filter((l) => l.kind === 'owner' && Math.hypot((l.lat - sp.lat) * 111, (l.lng - sp.lng) * 110) <= 2).length;
+  return `<div class="pop spotpop">
+    <div class="title">🔥 ${esc(sp.name)}</div>
+    <div class="meta">${esc(sp.vibe)}</div>
+    <div class="heat"><b data-heat="${esc(sp.id)}">${sp.votes}</b> upvote dalam 30 hari terakhir</div>
+    <button class="btn ${sp.voted ? '' : 'primary '}wide" data-vote="${esc(sp.id)}" ${sp.voted ? 'disabled' : ''}>${sp.voted ? '✅ Kamu sudah upvote hari ini' : `🔥 Upvote ${esc(sp.name)}`}</button>
+    <div class="lbl">Mau tinggal dekat sini? Sewa dalam ±2 km:</div>
+    ${rents.length ? `<div class="facts2">${rents.map(([n, m, c]) => `<span>${n}</span><b>${rp(m)} <small>(${c})</small></b>`).join('')}</div>` : '<p class="why">Belum ada data sewa di sekitar sini. Tinggal dekat sini? Bagikan sewamu 🙏</p>'}
+    ${avail ? `<div class="meta">🟢 ${avail} tempat tersedia di sekitar sini</div>` : ''}
+    <button class="btn wide" data-zoom-spot="${esc(sp.id)}">Lihat sewa di sekitar ${esc(sp.name)}</button>
+  </div>`;
+}
+function openSpot(sp) { state.map.popup(sp.lat, sp.lng, spotPopupHtml(sp)); }
+async function voteSpot(id, btn) {
+  btn.disabled = true;
+  try {
+    const r = await api(`/api/spots/${id}/vote`, { method: 'POST' });
+    const sp = state.spots.find((x) => x.id === id); sp.votes = r.votes; sp.voted = true;
+    btn.textContent = '🔥 Makasih! Apinya makin besar'; btn.classList.remove('primary');
+    const h = document.querySelector(`[data-heat="${id}"]`); if (h) h.textContent = r.votes;
+    render();
+  } catch (e) { btn.disabled = false; toast(e.message); }
+}
+function toggleSpots() {
+  spotsOn = !spotsOn; localStorage.setItem('sewajakarta.spots', spotsOn ? '1' : '0');
+  $('#btn-spots').classList.toggle('on', spotsOn); render();
+}
+let railData = null, railOn = false;
+async function toggleRail() {
+  try {
+    railData = railData || await fetch('/transit.json').then((r) => { if (!r.ok) throw new Error(); return r.json(); });
+    railOn = !railOn; state.map.rail(railData, railOn);
+    $('#btn-rail').classList.toggle('on', railOn); localStorage.setItem('sewajakarta.rail', railOn ? '1' : '');
+  } catch { toast('Data jalur kereta belum tersedia.'); }
+}
+
 const OWN_KEY = 'sewajakarta.owned';
 const owned = () => { try { return JSON.parse(localStorage.getItem(OWN_KEY) || '{}'); } catch { return {}; } };
 const saveOwned = (id, token) => { const o = owned(); o[id] = token; localStorage.setItem(OWN_KEY, JSON.stringify(o)); };
@@ -74,6 +126,7 @@ async function googleAdapter(el, key) {
     onAdd() {
       this.div = document.createElement('div'); this.div.className = 'gm-label'; this.div.innerHTML = this.html;
       this.div.addEventListener('click', (e) => { e.stopPropagation(); this.cb?.(); });
+      if (this.z) this.div.style.zIndex = this.z;
       this.getPanes().overlayMouseTarget.append(this.div);
     }
     draw() { const p = this.getProjection().fromLatLngToDivPixel(this.pos); if (p) { this.div.style.left = p.x + 'px'; this.div.style.top = p.y + 'px'; } }
@@ -84,10 +137,23 @@ async function googleAdapter(el, key) {
   let labels = [], pickMarker = null;
   return {
     clear() { labels.forEach((l) => l.setMap(null)); labels = []; },
-    label(lat, lng, html, onClick) { const l = new Label(new g.LatLng(lat, lng), html, onClick); l.setMap(map); labels.push(l); },
+    label(lat, lng, html, onClick, z = 0) { const l = new Label(new g.LatLng(lat, lng), html, onClick); l.z = z; l.setMap(map); labels.push(l); },
     popup(lat, lng, html) { info.setContent(html); info.setPosition({ lat, lng }); info.open({ map }); infoOpen = true; },
     closePopup() { info.close(); infoOpen = false; },
     refit() {},
+    rail(data, on) {
+      if (!this._rail) {
+        this._rail = [];
+        for (const l of data.lines) this._rail.push(new g.Polyline({ path: l.c.map(([lat, lng]) => ({ lat, lng })), strokeColor: RAIL[l.k].color, strokeWeight: 3, strokeOpacity: .85, clickable: false }));
+        for (const st of data.stations) {
+          const m = new g.Marker({ position: { lat: st.a, lng: st.o }, title: `${RAIL[st.k].label} ${st.n}`,
+            icon: { path: g.SymbolPath.CIRCLE, scale: 4, fillColor: '#fff', fillOpacity: 1, strokeColor: RAIL[st.k].color, strokeWeight: 2 } });
+          m.addListener('click', () => { info.setContent(`<b>${esc(st.n)}</b><br><span style="color:#666">${RAIL[st.k].label}</span>`); info.open({ map, anchor: m }); infoOpen = true; });
+          this._rail.push(m);
+        }
+      }
+      this._rail.forEach((o) => o.setMap(on ? map : null));
+    },
     onClick(cb) { map.addListener('click', (e) => { if (infoOpen) { info.close(); infoOpen = false; return; } cb(e.latLng.lat(), e.latLng.lng()); }); },
     onZoom(cb) { map.addListener('idle', cb); },
     zoom() { return map.getZoom(); },
@@ -110,8 +176,8 @@ async function leafletAdapter(el) {
   map.on('popupclose', () => { lastClose = Date.now(); });
   return {
     clear() { layer.clearLayers(); },
-    label(lat, lng, html, onClick) {
-      const m = L.marker([lat, lng], { icon: L.divIcon({ className: 'lf-label', html, iconSize: null }), riseOnHover: true }).addTo(layer);
+    label(lat, lng, html, onClick, z = 0) {
+      const m = L.marker([lat, lng], { icon: L.divIcon({ className: 'lf-label', html, iconSize: null }), riseOnHover: true, zIndexOffset: z }).addTo(layer);
       if (onClick) m.on('click', onClick);
     },
     popup(lat, lng, html) {
@@ -120,6 +186,18 @@ async function leafletAdapter(el) {
       cur.getElement().querySelectorAll('img').forEach((img) => img.addEventListener('load', () => this.refit(), { once: true }));
     },
     closePopup() { map.closePopup(); },
+    rail(data, on) {
+      if (!this._rail) {
+        map.createPane('rail').style.zIndex = 450; // above tiles, below price labels
+        this._rail = L.layerGroup();
+        for (const l of data.lines) L.polyline(l.c, { pane: 'rail', color: RAIL[l.k].color, weight: 3.5, opacity: .85, interactive: false }).addTo(this._rail);
+        for (const st of data.stations) {
+          L.circleMarker([st.a, st.o], { pane: 'rail', radius: 4.5, color: RAIL[st.k].color, weight: 2.5, fillColor: '#fff', fillOpacity: 1 })
+            .bindTooltip(`${RAIL[st.k].label} · ${esc(st.n)}`, { direction: 'top', offset: [0, -4] }).addTo(this._rail);
+        }
+      }
+      on ? this._rail.addTo(map) : this._rail.remove();
+    },
     // Keep the whole popup below the floating search bar (it can grow after photos/contacts load).
     refit() {
       if (!cur || !map.hasLayer(cur)) return;
@@ -305,6 +383,7 @@ function render(fit = false) {
         () => state.map.setView(lat, lng, Math.min(z + 2, 17)));
     }
   }
+  if (spotsOn) for (const sp of state.spots || []) state.map.label(sp.lat, sp.lng, spotHtmlPin(sp), () => openSpot(sp), 5000);
   const avail = state.listings.filter((l) => l.kind === 'owner').length;
   $('#pin-count').textContent = filterActive()
     ? `${items.length.toLocaleString('id')} pin cocok dengan filter`
@@ -372,6 +451,7 @@ function renderRefs() {
 async function refresh(fit = false) {
   [state.rents, state.stats, state.refs, state.listings] = await Promise.all([api('/api/rents'), api('/api/stats'),
     api('/api/benchmarks').catch(() => []), state.cfg.listings ? api('/api/listings').catch(() => []) : []]);
+  state.spots = await api('/api/spots').catch(() => state.spots || []);
   renderRefs(); renderCounters(); renderStats();
   $('#demo-banner').hidden = !(state.rents.length && state.rents.every((r) => r.is_demo));
   render(fit);
@@ -692,6 +772,10 @@ function wire() {
       if (openFor(kind, lat, lng) && state.lastSearch && kind !== 'seeker') prefillBuilding(state.lastSearch, kind === 'owner' ? $('#form-owner') : form);
       state.lastSearch = null; return;
     }
+    const vbtn = t.closest('[data-vote]');
+    if (vbtn) { voteSpot(vbtn.dataset.vote, vbtn); return; }
+    const zs = t.closest('[data-zoom-spot]');
+    if (zs) { const sp = state.spots.find((x) => x.id === zs.dataset.zoomSpot); state.map.closePopup(); state.map.setView(sp.lat, sp.lng, 15); return; }
     const cbtn = t.closest('[data-contact]');
     if (cbtn) { cbtn.disabled = true; showContact(cbtn.dataset.contact, cbtn.closest('[data-contact-box]')); return; }
     const lshare = t.closest('[data-lshare]');
@@ -789,6 +873,8 @@ function wire() {
   $('#search-q').addEventListener('keydown', (e) => { if (e.key === 'Escape') closeResults(); });
   $('#btn-repick').onclick = (e) => { e.preventDefault(); startPick('rent'); };
   $('#pick-cancel').onclick = () => { endPick(); state.map.clearPick(); };
+  $('#btn-rail').onclick = toggleRail;
+  $('#btn-spots').onclick = toggleSpots; $('#btn-spots').classList.toggle('on', spotsOn);
   $('#btn-me').onclick = () => {
     if (!navigator.geolocation) return toast('Browser ini tidak mendukung lokasi.');
     navigator.geolocation.getCurrentPosition((p) => state.map.setView(p.coords.latitude, p.coords.longitude, 15),
@@ -809,6 +895,7 @@ function wire() {
   catch { state.map = await leafletAdapter($('#map')); }
   if (!state.cfg.listings) $$('[data-needs-listings]').forEach((el) => (el.hidden = true));
   state.map.onClick(onMapClick);
+  if (localStorage.getItem('sewajakarta.rail')) toggleRail();
   state.map.onZoom(() => state.rents.length && render());
   wire();
   await refresh();
