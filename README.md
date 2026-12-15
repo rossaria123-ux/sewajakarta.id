@@ -14,7 +14,6 @@ npm run unseed:demo       # remove them before launch
 ```
 
 - **Map:** with `GOOGLE_MAPS_API_KEY` set, the app uses Google Maps. Without it, it falls back to OpenStreetMap, so it still works.
-- **Email codes:** with `RESEND_API_KEY` and `EMAIL_FROM` set, codes are sent by email. In dev mode the code is printed in the console and shown in the form.
 - **Admin:** go to `/admin`. In dev the token is `admin-dev`. Set `ADMIN_TOKEN` in production.
 
 ### Getting a Google Maps key
@@ -46,19 +45,22 @@ The repo includes a `Dockerfile` and `railway.json` (with a health check at `/ap
 
 Back up the database now and then. Railway volumes have a backups tab, or you can download the CSV export from `/admin`.
 
-## How verification works
+## How the data stays honest
+
+Adding a rent is anonymous and instant: no login, no email. That's the same approach as bengaluru.rent, written in our own code. Fakes are filtered automatically, with no admin queue:
 
 | Layer | What it does |
 |---|---|
-| Email code (OTP) | Every submission must be confirmed with a 6-digit code. The plaintext email is **deleted after verification**. Only an HMAC hash is kept, to stop duplicates. |
-| Plausibility range | Monthly rents outside a sane range for each type are rejected outright (for example kos Rp300k–25jt). |
-| Outlier review | A rent more than 3× above or below the median for its region, type and bedroom count (once there are 5 or more peers) goes to admin review and is hidden until approved. |
-| Rate limits | Max 3 entries per email, 5 per network per day. Disposable email domains are blocked. A honeypot field catches bots. |
-| Community reports | 3 reports from different IPs hide a pin until an admin looks at it. Reporters are capped at 10 reports a day to stop report-bombing. |
-| Document proof (optional) | The renter uploads a receipt, contract or transfer slip with personal details blurred. An admin approves it and the pin gets a **"Bukti dicek"** badge. **The file is deleted right after review.** |
-| Privacy | Public pins are moved randomly by about 100 m. Email, IP and exact coordinates are never exposed by the public API. |
+| Plausibility range | Monthly rents outside a sane range per type are rejected (e.g. kos Rp300k–25jt). |
+| Unusual-price label | A rent 3× above/below the area median (once there are 5+ peers) stays on the map labelled "harga tidak biasa", but is left out of all stats. |
+| Community flags | 3 reports from different people → the pin disappears automatically. Reported pins stop counting in stats from the first report. Reporters are capped at 10/day. |
+| Rate limits | Max 10 pins per network per day; same spot + same type from the same network is rejected as a duplicate. |
+| Bot check | Cloudflare Turnstile (invisible for most people). Remove `TURNSTILE_*` keys to turn it off. |
+| Robust stats | Medians drop the extreme 10% at each end; the fair-rent checker needs ≥5 similar rents. |
+| Privacy | Pins are shifted ~100 m; no names, emails or phone numbers are collected. |
+| Own pins | The browser that posted a pin can delete it ("Hapus pin saya"). |
 
-Yearly payments, which are common for kontrakan, are converted to a monthly figure. The app also asks whether the renter used a makelar and what fee they paid. That gives you a headline stat ("X% used a broker, median fee Rp Y") that fits the mission.
+`/admin` still exists as an optional emergency tool (bulk delete, CSV export), but nothing waits there.
 
 ## How bengaluru.rent got its data
 

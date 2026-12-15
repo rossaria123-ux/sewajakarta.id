@@ -20,12 +20,10 @@ const PORT = Number(env.PORT || 3000);
 const IS_PROD = env.NODE_ENV === 'production';
 const SECRET = env.APP_SECRET || 'dev-secret-change-me';
 const ADMIN_TOKEN = env.ADMIN_TOKEN || (IS_PROD ? '' : 'admin-dev');
-const EMAIL_ENABLED = Boolean(env.RESEND_API_KEY && env.EMAIL_FROM);
 // Cloudflare Turnstile bot check: active only when both keys are set.
 const TURNSTILE = env.TURNSTILE_SITE_KEY && env.TURNSTILE_SECRET_KEY ? { site: env.TURNSTILE_SITE_KEY, secret: env.TURNSTILE_SECRET_KEY } : null;
 if (IS_PROD) {
-  const missing = [!env.APP_SECRET && 'APP_SECRET', !env.ADMIN_TOKEN && 'ADMIN_TOKEN',
-    !env.RESEND_API_KEY && 'RESEND_API_KEY', !env.EMAIL_FROM && 'EMAIL_FROM'].filter(Boolean);
+  const missing = [!env.APP_SECRET && 'APP_SECRET'].filter(Boolean);
   if (missing.length) { console.error(`Missing required env vars for production: ${missing.join(', ')}`); process.exit(1); }
 }
 
@@ -122,37 +120,14 @@ function publicRow(r) {
     deposit_months: r.deposit_months, furnished: r.furnished, size_m2: r.size_m2,
     includes: r.includes ? r.includes.split(',') : [], building: r.building, note: r.note,
     via_broker: r.via_broker, broker_fee: r.broker_fee, move_in_year: r.move_in_year,
-    trust: r.proof_status === 'approved' ? 'bukti' : r.verified ? 'email' : 'anonim', is_demo: !!r.is_demo,
+    unusual: !!r.flag_reason, is_demo: !!r.is_demo, reports: r.report_count || 0,
   };
 }
 
-async function sendOtpEmail(to, code) {
-  if (!EMAIL_ENABLED) {
-    console.log(`[dev email] OTP for ${to}: ${code}`);
-    return;
-  }
-  const res = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      from: env.EMAIL_FROM, to,
-      subject: `Kode verifikasi Sewa Jakarta: ${code}`,
-      text: `Kode verifikasi kamu: ${code}\n\nBerlaku 15 menit. Abaikan email ini jika kamu tidak mengirim data sewa.\n\nEmail kamu tidak akan ditampilkan dan dihapus setelah verifikasi.`,
-    }),
-  });
-  if (!res.ok) throw new Error(`Email send failed: ${res.status}`);
-}
-
-function issueOtp(id, email) {
-  const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
-  db.prepare('UPDATE rents SET otp_hash=?, otp_expires=?, otp_attempts=0 WHERE id=?')
-    .run(hmac(id + code), now() + 15 * 60_000, id);
-  return sendOtpEmail(email, code).then(() => code);
-}
 
 // ---------- data quality ----------
 // Pins anyone has reported are left out of all statistics, even while still visible.
-const CLEAN = `status='visible' AND id NOT IN (SELECT rent_id FROM reports)`;
+const CLEAN = `status='visible' AND flag_reason IS NULL AND id NOT IN (SELECT rent_id FROM reports)`;
 // Trim the extreme 10% at each end once there's enough data, so a few trolls barely move medians.
 function trimmed(values) {
   const v = [...values].sort((a, b) => a - b);
@@ -161,12 +136,12 @@ function trimmed(values) {
   return v.slice(k, v.length - k);
 }
 
-// Outlier check against clean peers. Anonymous pins get a tighter band than email-verified ones.
+// Unusual-price check against clean peers: such pins stay on the map with a label but don't count in stats.
 function autoCheck(r) {
   const peers = db.prepare(`SELECT rent_monthly FROM rents WHERE ${CLEAN} AND type=? AND region=? AND bedrooms=? AND id<>?`)
     .all(r.type, r.region, r.bedrooms, r.id).map((x) => x.rent_monthly);
   if (peers.length >= 5) {
-    const m = median(peers), f = r.verified ? 3 : 2.5;
+    const m = median(peers), f = 3;
     if (r.rent_monthly > m * f) return `${f}x di atas median area (${m})`;
     if (r.rent_monthly < m / f) return `${f}x di bawah median area (${m})`;
   }
@@ -214,19 +189,13 @@ function validateSubmission(b) {
   if (year != null && !(year >= thisYear - 5 && year <= thisYear + 1)) bad(`Tahun masuk harus ${thisYear - 5}–${thisYear + 1}`);
   const brokerFee = int(b.broker_fee);
   if (brokerFee != null && !(brokerFee >= 0 && brokerFee <= 500_000_000)) bad('Fee makelar tidak valid');
-  // Email is optional: without it the pin goes up instantly as "anonim"; with it, it earns the ✓ badge.
-  const email = String(b.email || '').trim().toLowerCase();
-  if (email) {
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email) || email.length > 200) bad('Email tidak valid');
-    if (DISPOSABLE.has(email.split('@')[1])) bad('Gunakan email asli, bukan email sementara.');
-  }
   const includes = (Array.isArray(b.includes) ? b.includes : []).filter((x) => INCLUDES.includes(x));
   return {
     region: loc.region, kecamatan: loc.name, lat, lng, type, bedrooms, price, period, rent_monthly,
     deposit_months: deposit, furnished: FURNISHED.includes(b.furnished) ? b.furnished : null,
     size_m2: size, includes: includes.join(',') || null, building: text(b.building, 80),
     note: text(b.note, 280), via_broker: b.via_broker === true || b.via_broker === '1' ? 1 : b.via_broker === false || b.via_broker === '0' ? 0 : null,
-    broker_fee: brokerFee, move_in_year: year, email: email || null,
+    broker_fee: brokerFee, move_in_year: year,
   };
 }
 
@@ -240,7 +209,6 @@ route('GET', '/api/config', () => ({
   mapsKey: env.GOOGLE_MAPS_API_KEY || null,
   promo: env.PROMO_TEXT ? { text: env.PROMO_TEXT, url: env.PROMO_URL || null } : null,
   regions: REGIONS, kecamatan: KECAMATAN, types: Object.fromEntries(Object.entries(TYPES).map(([k, v]) => [k, v.label])),
-  emailMode: EMAIL_ENABLED ? 'email' : 'dev',
   turnstileSiteKey: TURNSTILE?.site || null,
   donateUrl: /^https:\/\//.test(env.DONATE_URL || '') ? env.DONATE_URL : null,
 }));
@@ -351,7 +319,8 @@ route('GET', '/api/check', ({ url }) => {
 route('GET', '/api/benchmarks', () => BENCHMARKS);
 
 route('GET', '/api/rents', () => {
-  const rows = db.prepare(`SELECT * FROM rents WHERE status='visible' ORDER BY created_at DESC LIMIT 5000`).all();
+  const rows = db.prepare(`SELECT r.*, (SELECT COUNT(*) FROM reports WHERE rent_id = r.id) AS report_count
+    FROM rents r WHERE status='visible' ORDER BY created_at DESC LIMIT 5000`).all();
   return rows.map(publicRow);
 });
 
@@ -384,76 +353,27 @@ route('POST', '/api/rents', async ({ body, ip }) => {
   await verifyTurnstile(body.turnstile, ip);
   const ipHash = hmac('ip:' + ip);
   const recentIp = db.prepare('SELECT COUNT(*) n FROM rents WHERE ip_hash=? AND created_at>?').get(ipHash, now() - DAY).n;
-  if (recentIp >= 5) throw new HttpError(429, 'Terlalu banyak kiriman dari jaringan ini hari ini. Coba lagi besok.');
+  if (recentIp >= 10) throw new HttpError(429, 'Terlalu banyak kiriman dari jaringan ini hari ini. Coba lagi besok.');
   // Same network posting the same type at the same spot again = duplicate.
   const mine = db.prepare(`SELECT lat, lng, type FROM rents WHERE ip_hash=? AND status<>'hidden' AND created_at>?`).all(ipHash, now() - 30 * DAY);
   if (mine.some((x) => x.type === d.type && distanceKm(x.lat, x.lng, d.lat, d.lng) < 0.05)) bad('Kamu sudah mengirim data untuk lokasi ini.');
-  const emailHash = d.email ? hmac('email:' + d.email) : 'anon:' + ipHash;
-  if (d.email) {
-    const byEmail = db.prepare(`SELECT lat, lng, type FROM rents WHERE email_hash=? AND status<>'hidden'`).all(emailHash);
-    if (byEmail.length >= 3) bad('Satu email maksimal 3 data sewa.');
-    if (byEmail.some((x) => x.type === d.type && distanceKm(x.lat, x.lng, d.lat, d.lng) < 0.05)) bad('Kamu sudah mengirim data untuk lokasi ini.');
-  }
 
   const id = newId();
+  const ownerToken = crypto.randomBytes(18).toString('base64url');
   db.prepare(`INSERT INTO rents (id, created_at, region, kecamatan, lat, lng, type, bedrooms, price, period, rent_monthly,
-    deposit_months, furnished, size_m2, includes, building, note, via_broker, broker_fee, move_in_year, email, email_hash, ip_hash, status, verified)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'unverified',?)`)
+    deposit_months, furnished, size_m2, includes, building, note, via_broker, broker_fee, move_in_year, email_hash, ip_hash, status, verified, owner_token_hash)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'visible',0,?)`)
     .run(id, now(), d.region, d.kecamatan, d.lat, d.lng, d.type, d.bedrooms, d.price, d.period, d.rent_monthly,
       d.deposit_months, d.furnished, d.size_m2, d.includes, d.building, d.note, d.via_broker, d.broker_fee,
-      d.move_in_year, d.email, emailHash, ipHash, d.email ? 1 : 0);
-  if (d.email) {
-    const code = await issueOtp(id, d.email);
-    return { id, region: d.region, kecamatan: d.kecamatan, needsVerify: true, ...(EMAIL_ENABLED || IS_PROD ? {} : { devCode: code }) };
-  }
-  // Anonymous: goes live right away unless the outlier check holds it for review.
-  const flag = autoCheck(db.prepare('SELECT * FROM rents WHERE id=?').get(id));
-  const ownerToken = crypto.randomBytes(18).toString('base64url');
-  db.prepare('UPDATE rents SET status=?, flag_reason=?, owner_token_hash=? WHERE id=?')
-    .run(flag ? 'flagged' : 'visible', flag, hmac('owner:' + ownerToken), id);
-  return { id, region: d.region, kecamatan: d.kecamatan, needsVerify: false, status: flag ? 'flagged' : 'visible', ownerToken };
+      d.move_in_year, 'anon:' + ipHash, ipHash, hmac('owner:' + ownerToken));
+  const unusual = autoCheck(db.prepare('SELECT * FROM rents WHERE id=?').get(id));
+  if (unusual) db.prepare('UPDATE rents SET flag_reason=? WHERE id=?').run(unusual, id);
+  return { id, region: d.region, kecamatan: d.kecamatan, ownerToken, unusual: !!unusual };
 });
 
-route('POST', '/api/rents/([\\w-]+)/resend', async ({ m }) => {
-  const r = db.prepare(`SELECT * FROM rents WHERE id=? AND status='unverified'`).get(m[1]);
-  if (!r) throw new HttpError(404, 'Data tidak ditemukan');
-  if (r.otp_expires && r.otp_expires - 14 * 60_000 > now()) throw new HttpError(429, 'Tunggu 1 menit sebelum kirim ulang.');
-  const code = await issueOtp(r.id, r.email);
-  return { ok: true, ...(EMAIL_ENABLED || IS_PROD ? {} : { devCode: code }) };
-});
 
-route('POST', '/api/rents/([\\w-]+)/verify', ({ m, body }) => {
-  const r = db.prepare(`SELECT * FROM rents WHERE id=? AND status='unverified'`).get(m[1]);
-  if (!r) throw new HttpError(404, 'Data tidak ditemukan atau sudah diverifikasi');
-  if (r.otp_attempts >= 5) throw new HttpError(429, 'Terlalu banyak percobaan. Minta kode baru.');
-  if (!r.otp_expires || r.otp_expires < now()) bad('Kode kedaluwarsa. Minta kode baru.');
-  const ok = crypto.timingSafeEqual(Buffer.from(hmac(r.id + String(body.code || '').trim())), Buffer.from(r.otp_hash));
-  if (!ok) {
-    db.prepare('UPDATE rents SET otp_attempts=otp_attempts+1 WHERE id=?').run(r.id);
-    bad('Kode salah');
-  }
-  const flag = autoCheck(r);
-  const ownerToken = crypto.randomBytes(18).toString('base64url');
-  db.prepare(`UPDATE rents SET status=?, flag_reason=?, email=NULL, otp_hash=NULL, otp_expires=NULL, owner_token_hash=? WHERE id=?`)
-    .run(flag ? 'flagged' : 'visible', flag, hmac('owner:' + ownerToken), r.id);
-  return { ok: true, status: flag ? 'flagged' : 'visible', ownerToken };
-});
 
 const MIME_EXT = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'application/pdf': 'pdf' };
-route('POST', '/api/rents/([\\w-]+)/proof', ({ m, body }) => {
-  const r = db.prepare('SELECT * FROM rents WHERE id=?').get(m[1]);
-  if (!r || !r.owner_token_hash || hmac('owner:' + body.ownerToken) !== r.owner_token_hash) throw new HttpError(403, 'Tidak diizinkan');
-  if (r.proof_status === 'approved') bad('Bukti sudah disetujui');
-  const match = /^data:([\w/+.-]+);base64,(.+)$/s.exec(String(body.file || ''));
-  if (!match || !MIME_EXT[match[1]]) bad('Unggah JPG, PNG, WEBP, atau PDF');
-  const buf = Buffer.from(match[2], 'base64');
-  if (buf.length > 4 * 1024 * 1024) bad('Maksimal 4 MB');
-  const name = `${r.id}-${crypto.randomBytes(4).toString('hex')}.${MIME_EXT[match[1]]}`;
-  if (r.proof_file) fs.rmSync(path.join(PROOFS, r.proof_file), { force: true });
-  fs.writeFileSync(path.join(PROOFS, name), buf);
-  db.prepare(`UPDATE rents SET proof_status='pending', proof_file=? WHERE id=?`).run(name, r.id);
-  return { ok: true };
-});
 
 route('POST', '/api/rents/([\\w-]+)/report', ({ m, body, ip }) => {
   const r = db.prepare(`SELECT id, verified FROM rents WHERE id=? AND status='visible'`).get(m[1]);
@@ -463,8 +383,8 @@ route('POST', '/api/rents/([\\w-]+)/report', ({ m, body, ip }) => {
   if (todays >= 10) throw new HttpError(429, 'Terlalu banyak laporan hari ini.'); // report-bomb guard
   db.prepare('INSERT OR IGNORE INTO reports VALUES (?,?,?,?)').run(r.id, ipHash, text(body.reason, 200), now());
   const n = db.prepare('SELECT COUNT(*) n FROM reports WHERE rent_id=?').get(r.id).n;
-  // Anonymous pins are hidden after 2 distinct reporters, email-verified ones after 3.
-  if (n >= (r.verified ? 3 : 2)) db.prepare(`UPDATE rents SET status='flagged', flag_reason=? WHERE id=?`).run(`${n} laporan komunitas`, r.id);
+  // 3 different people report it -> it disappears automatically. No admin step.
+  if (n >= 3) db.prepare(`UPDATE rents SET status='hidden' WHERE id=?`).run(r.id);
   return { ok: true };
 });
 
@@ -579,7 +499,6 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(PORT, () => {
   console.log(`Sewa Jakarta running on http://localhost:${PORT}`);
-  console.log(`Email: ${EMAIL_ENABLED ? 'Resend' : 'DEV MODE (codes printed here + shown in the form)'}`);
   if (!IS_PROD) console.log(`Admin panel: http://localhost:${PORT}/admin  (token: ${ADMIN_TOKEN})`);
   if (!env.GOOGLE_MAPS_API_KEY) console.log('No GOOGLE_MAPS_API_KEY set — falling back to OpenStreetMap tiles.');
   console.log(`Turnstile bot check: ${TURNSTILE ? 'ON' : 'off (set TURNSTILE_SITE_KEY + TURNSTILE_SECRET_KEY)'}`);
