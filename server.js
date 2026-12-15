@@ -214,6 +214,51 @@ route('GET', '/api/config', () => ({
   emailMode: EMAIL_ENABLED ? 'email' : 'dev',
 }));
 
+// ---------- place search (OpenStreetMap Nominatim, proxied + cached) ----------
+// Nominatim usage policy: max 1 request/second, identify the app, cache results, no
+// search-as-you-type. We search on Enter only, cache for a day, and queue upstream calls.
+const geoCache = new Map();
+const geoHits = new Map(); // ip_hash -> [timestamps]
+let geoChain = Promise.resolve(), geoLast = 0;
+const JAKARTA_VIEWBOX = '106.68,-6.08,106.99,-6.38';
+
+function nominatim(q) {
+  const run = async () => {
+    const wait = geoLast + 1100 - now();
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    geoLast = now();
+    const url = 'https://nominatim.openstreetmap.org/search?' + new URLSearchParams({
+      q, format: 'jsonv2', limit: '6', countrycodes: 'id', viewbox: JAKARTA_VIEWBOX, bounded: '1',
+      'accept-language': 'id', addressdetails: '0',
+    });
+    const res = await fetch(url, { headers: { 'User-Agent': 'SewaJakarta/0.1 (crowdsourced rent map)' } });
+    if (!res.ok) throw new HttpError(502, 'Pencarian lokasi sedang tidak tersedia. Coba lagi sebentar.');
+    return res.json();
+  };
+  const p = geoChain.then(run, run);
+  geoChain = p.catch(() => {});
+  return p;
+}
+
+route('GET', '/api/geocode', async ({ url, ip }) => {
+  const q = String(url.searchParams.get('q') || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+  if (q.length < 3) bad('Ketik minimal 3 huruf');
+  const key = q.toLowerCase();
+  const hit = geoCache.get(key);
+  if (hit && hit.t > now() - DAY) return hit.v;
+  const ipHash = hmac('ip:' + ip);
+  const recent = (geoHits.get(ipHash) || []).filter((t) => t > now() - 60_000);
+  if (recent.length >= 20) throw new HttpError(429, 'Terlalu banyak pencarian. Tunggu sebentar.');
+  geoHits.set(ipHash, [...recent, now()]);
+  const raw = await nominatim(q + (/jakarta/i.test(q) ? '' : ', Jakarta'));
+  const v = raw
+    .map((r) => ({ name: r.name || r.display_name.split(',')[0], address: r.display_name, lat: +r.lat, lng: +r.lon }))
+    .filter((r) => locate(r.lat, r.lng));
+  if (geoCache.size > 5000) geoCache.clear();
+  geoCache.set(key, { t: now(), v });
+  return v;
+});
+
 route('GET', '/api/rents', () => {
   const rows = db.prepare(`SELECT * FROM rents WHERE status='visible' ORDER BY created_at DESC LIMIT 5000`).all();
   return rows.map(publicRow);
