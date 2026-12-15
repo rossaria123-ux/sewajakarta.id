@@ -68,8 +68,13 @@
 
     <div class="map-wrap">
       <div id="map"></div>
+      <form class="search" id="search" role="search" autocomplete="off">
+        <input id="search-q" type="search" placeholder="Cari gedung, jalan, atau area… (cth. Kalibata City)" aria-label="Cari lokasi" maxlength="120">
+        <button class="primary" id="search-btn">Cari</button>
+        <ul id="search-results" class="search-results" hidden></ul>
+      </form>
       <div id="pick-hint" class="pick-hint" hidden>
-        Klik peta di lokasi tempat tinggalmu <button class="ghost small" id="pick-cancel">Batal</button>
+        Klik peta, atau cari gedung/alamatmu di kotak pencarian <button class="ghost small" id="pick-cancel">Batal</button>
       </div>
       <button class="panel-toggle" id="panel-toggle">Filter</button>
     </div>

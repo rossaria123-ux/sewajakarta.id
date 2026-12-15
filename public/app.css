@@ -49,7 +49,7 @@ label { display: flex; flex-direction: column; gap: .25rem; font-size: .88rem; f
 
 .map-wrap { flex: 1; position: relative; }
 #map { position: absolute; inset: 0; }
-.pick-hint { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); background: var(--ink); color: #fff; padding: .55rem .9rem; border-radius: 999px; box-shadow: var(--shadow); z-index: 1000; display: flex; gap: .6rem; align-items: center; font-size: .9rem; }
+.pick-hint { position: absolute; bottom: 24px; left: 50%; transform: translateX(-50%); background: var(--ink); color: #fff; padding: .55rem .9rem; border-radius: 999px; box-shadow: var(--shadow); z-index: 1000; display: flex; gap: .6rem; align-items: center; font-size: .9rem; }
 .pick-hint button { color: #fff; border-color: #fff6; }
 .panel-toggle { display: none; position: absolute; bottom: 16px; left: 16px; z-index: 1000; box-shadow: var(--shadow); }
 
@@ -93,6 +93,21 @@ legend { font-size: .85rem; font-weight: 600; padding: 0 .3rem; }
   .panel.open { transform: none; }
   .layout { position: relative; }
   .panel-toggle { display: block; }
+
+  .search button { padding: .5rem .6rem; }
   #btn-about { display: none; }
 }
+.search { position: absolute; top: 12px; left: 56px; right: 12px; max-width: 460px; z-index: 1000; display: flex; gap: .35rem; }
+.search input { box-shadow: var(--shadow); border-color: #ccc; }
+.search button { box-shadow: var(--shadow); }
+.search-results { position: absolute; top: calc(100% + 6px); left: 0; right: 0; margin: 0; padding: .3rem; list-style: none; background: #fff; border-radius: var(--radius); box-shadow: var(--shadow); max-height: 50vh; overflow-y: auto; }
+.search-results li { padding: .5rem .6rem; border-radius: 8px; cursor: pointer; font-size: .88rem; }
+.search-results li:hover, .search-results li:focus { background: #f2f1ec; outline: none; }
+.search-results li b { display: block; }
+.search-results li span { color: var(--muted); font-size: .78rem; }
+.search-results li.note { cursor: default; color: var(--muted); }
+.search-results li.note:hover { background: none; }
+.search-results .attrib { font-size: .7rem; color: var(--muted); text-align: right; padding: .2rem .4rem 0; cursor: default; }
+.search-results .attrib:hover { background: none; }
+.pop .add-here { margin-top: .5rem; width: 100%; }
 [hidden] { display: none !important; }

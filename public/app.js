@@ -35,7 +35,7 @@ async function googleAdapter(el, key) {
     restriction: { latLngBounds: { north: -5.95, south: -6.5, west: 106.5, east: 107.15 }, strictBounds: false },
   });
   const info = new g.InfoWindow();
-  let markers = [], pickMarker = null;
+  let markers = [], pickMarker = null, searchMarker = null;
   return {
     clear() { markers.forEach((m) => m.setMap(null)); markers = []; },
     add({ lat, lng, color, html, strong }) {
@@ -52,6 +52,13 @@ async function googleAdapter(el, key) {
       const b = new g.LatLngBounds(); points.forEach((p) => b.extend(p)); map.fitBounds(b, 40);
     },
     setCursor(c) { map.setOptions({ draggableCursor: c }); },
+    focus(lat, lng, html) {
+      map.setCenter({ lat, lng }); map.setZoom(17);
+      if (!searchMarker) searchMarker = new g.Marker({ map });
+      searchMarker.setPosition({ lat, lng }); searchMarker.setMap(map);
+      info.setContent(html); info.open({ map, anchor: searchMarker });
+    },
+    clearFocus() { searchMarker?.setMap(null); info.close(); },
   };
 }
 
@@ -61,7 +68,7 @@ async function leafletAdapter(el) {
   const map = L.map(el, { zoomControl: true }).setView([JAKARTA.lat, JAKARTA.lng], 12);
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(map);
   const layer = L.layerGroup().addTo(map);
-  let pickMarker = null;
+  let pickMarker = null, searchMarker = null;
   return {
     clear() { layer.clearLayers(); },
     add({ lat, lng, color, html, strong }) {
@@ -73,6 +80,12 @@ async function leafletAdapter(el) {
     clearPick() { pickMarker?.remove(); },
     fit(points) { if (points.length) map.fitBounds(points.map((p) => [p.lat, p.lng]), { padding: [40, 40] }); },
     setCursor(c) { el.style.cursor = c; },
+    focus(lat, lng, html) {
+      map.setView([lat, lng], 17);
+      if (!searchMarker) searchMarker = L.marker([lat, lng]);
+      searchMarker.setLatLng([lat, lng]).addTo(map).bindPopup(html).openPopup();
+    },
+    clearFocus() { searchMarker?.remove(); },
   };
 }
 
@@ -249,9 +262,51 @@ function resetForm() {
   $('.broker-fee').hidden = true; state.sub = null;
 }
 
+// ---------- place search ----------
+let searchResults = [];
+function closeResults() { $('#search-results').hidden = true; }
+
+async function runSearch() {
+  const q = $('#search-q').value.trim();
+  const list = $('#search-results');
+  if (q.length < 3) { list.innerHTML = '<li class="note">Ketik minimal 3 huruf.</li>'; list.hidden = false; return; }
+  list.innerHTML = '<li class="note">Mencari…</li>'; list.hidden = false;
+  $('#search-btn').disabled = true;
+  try {
+    searchResults = await api(`/api/geocode?q=${encodeURIComponent(q)}`);
+    list.innerHTML = searchResults.length
+      ? searchResults.map((r, i) => `<li tabindex="0" data-result="${i}"><b>${esc(r.name)}</b><span>${esc(r.address)}</span></li>`).join('')
+        + '<li class="attrib">Data lokasi © OpenStreetMap</li>'
+      : '<li class="note">Tidak ditemukan di DKI Jakarta. Coba nama gedung, jalan, atau kelurahan lain, atau klik langsung di peta.</li>';
+  } catch (err) { list.innerHTML = `<li class="note">${esc(err.message)}</li>`; }
+  finally { $('#search-btn').disabled = false; }
+}
+
+// Use the place name as the building name, unless it's just a street or the user typed one.
+function prefillBuilding(r) {
+  if (dlgAdd.open && !form.building.value && !/^(jalan|jl\.?|gang|gg\.?)\s/i.test(r.name)) form.building.value = r.name.slice(0, 80);
+}
+
+function chooseResult(i) {
+  const r = searchResults[i]; if (!r) return;
+  closeResults();
+  $('#search-q').value = r.name;
+  if (state.pickMode) { state.map.clearFocus(); onMapClick(r.lat, r.lng); prefillBuilding(r); return; }
+  state.map.focus(r.lat, r.lng, `<div class="pop"><b>${esc(r.name)}</b><div class="meta small">${esc(r.address)}</div>
+    <button class="primary small add-here" data-add-here="${i}">+ Tambah sewa di lokasi ini</button></div>`);
+}
+
 // ---------- wiring ----------
 function wire() {
   document.addEventListener('click', async (e) => {
+    const res = e.target.closest('[data-result]');
+    if (res) { chooseResult(+res.dataset.result); return; }
+    const addHere = e.target.closest('[data-add-here]');
+    if (addHere) {
+      const r = searchResults[+addHere.dataset.addHere];
+      state.map.clearFocus(); resetForm(); state.pickMode = true; onMapClick(r.lat, r.lng); prefillBuilding(r); return;
+    }
+    if (!e.target.closest('#search')) closeResults();
     const t = e.target.closest('[data-region],[data-type],[data-report],[data-close]');
     if (!t) return;
     if (t.dataset.close !== undefined) { t.closest('dialog').close(); return; }
@@ -269,6 +324,9 @@ function wire() {
   });
   ['#f-bed', '#f-max', '#f-proof', '#f-direct'].forEach((s) => $(s).addEventListener('change', () => render()));
   $('#btn-add').onclick = () => { resetForm(); startPick(); };
+  $('#search').addEventListener('submit', (e) => { e.preventDefault(); runSearch(); });
+  $('#search-results').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.dataset.result) chooseResult(+e.target.dataset.result); });
+  $('#search-q').addEventListener('keydown', (e) => { if (e.key === 'Escape') closeResults(); });
   $('#btn-repick').onclick = startPick;
   $('#pick-cancel').onclick = () => { endPick(); state.map.clearPick(); };
   $('#btn-about').onclick = $('#link-about').onclick = (e) => { e.preventDefault(); $('#dlg-about').showModal(); };
