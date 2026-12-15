@@ -1,0 +1,290 @@
+// Sewa Jakarta front-end. Google Maps when a key is configured, Leaflet/OSM otherwise.
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const rp = (n) => n == null ? '—' : n >= 1e6 ? `Rp${(n / 1e6).toLocaleString('id', { maximumFractionDigits: 1 })} jt` : `Rp${Math.round(n / 1e3)} rb`;
+const rpFull = (n) => `Rp${Number(n).toLocaleString('id')}`;
+const digits = (s) => String(s || '').replace(/\D/g, '');
+
+const JAKARTA = { lat: -6.2088, lng: 106.8456 };
+const TYPE_COLORS = { kos: '#e4572e', kontrakan: '#f39c12', apartemen: '#2e86ab', rumah: '#27ae60' };
+const FURN = { kosongan: 'Kosongan', semi: 'Semi-furnished', full: 'Full-furnished' };
+
+const state = { cfg: null, rents: [], stats: {}, region: '', types: new Set(), pick: null, pickMode: false, sub: null };
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, { ...opts, headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) } });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+// ---------- map adapters ----------
+function loadScript(src) {
+  return new Promise((ok, fail) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = fail; document.head.append(s); });
+}
+
+async function googleAdapter(el, key) {
+  await new Promise((ok, fail) => {
+    window.__gmReady = ok;
+    loadScript(`https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(key)}&callback=__gmReady&v=weekly&language=id&region=ID`).catch(fail);
+  });
+  const g = google.maps;
+  const map = new g.Map(el, {
+    center: JAKARTA, zoom: 12, mapTypeControl: false, streetViewControl: false, fullscreenControl: false, clickableIcons: false,
+    restriction: { latLngBounds: { north: -5.95, south: -6.5, west: 106.5, east: 107.15 }, strictBounds: false },
+  });
+  const info = new g.InfoWindow();
+  let markers = [], pickMarker = null;
+  return {
+    clear() { markers.forEach((m) => m.setMap(null)); markers = []; },
+    add({ lat, lng, color, html, strong }) {
+      const m = new g.Marker({ map, position: { lat, lng }, icon: {
+        path: g.SymbolPath.CIRCLE, scale: strong ? 8 : 6.5, fillColor: color, fillOpacity: .9, strokeColor: strong ? '#111' : '#fff', strokeWeight: strong ? 2 : 1.5 } });
+      m.addListener('click', () => { info.setContent(html); info.open({ map, anchor: m }); });
+      markers.push(m);
+    },
+    onClick(cb) { map.addListener('click', (e) => cb(e.latLng.lat(), e.latLng.lng())); },
+    setPick(lat, lng) { if (!pickMarker) pickMarker = new g.Marker({ map }); pickMarker.setPosition({ lat, lng }); pickMarker.setMap(map); },
+    clearPick() { pickMarker?.setMap(null); },
+    fit(points) {
+      if (!points.length) return;
+      const b = new g.LatLngBounds(); points.forEach((p) => b.extend(p)); map.fitBounds(b, 40);
+    },
+    setCursor(c) { map.setOptions({ draggableCursor: c }); },
+  };
+}
+
+async function leafletAdapter(el) {
+  const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'; document.head.append(css);
+  await loadScript('https://unpkg.com/leaflet@1.9.4/dist/leaflet.js');
+  const map = L.map(el, { zoomControl: true }).setView([JAKARTA.lat, JAKARTA.lng], 12);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(map);
+  const layer = L.layerGroup().addTo(map);
+  let pickMarker = null;
+  return {
+    clear() { layer.clearLayers(); },
+    add({ lat, lng, color, html, strong }) {
+      L.circleMarker([lat, lng], { radius: strong ? 8 : 6.5, color: strong ? '#111' : '#fff', weight: strong ? 2 : 1.5, fillColor: color, fillOpacity: .9 })
+        .bindPopup(html).addTo(layer);
+    },
+    onClick(cb) { map.on('click', (e) => cb(e.latlng.lat, e.latlng.lng)); },
+    setPick(lat, lng) { if (!pickMarker) pickMarker = L.marker([lat, lng]); pickMarker.setLatLng([lat, lng]).addTo(map); },
+    clearPick() { pickMarker?.remove(); },
+    fit(points) { if (points.length) map.fitBounds(points.map((p) => [p.lat, p.lng]), { padding: [40, 40] }); },
+    setCursor(c) { el.style.cursor = c; },
+  };
+}
+
+// ---------- region lookup (mirrors server/lib/kecamatan.js) ----------
+function locate(lat, lng) {
+  if (lat < -6.38 || lat > -6.08 || lng < 106.68 || lng > 106.99) return null;
+  const R = 6371, rad = (d) => d * Math.PI / 180;
+  let best = null;
+  for (const k of state.cfg.kecamatan) {
+    const dLat = rad(k.lat - lat), dLng = rad(k.lng - lng);
+    const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(lat)) * Math.cos(rad(k.lat)) * Math.sin(dLng / 2) ** 2;
+    const d = 2 * R * Math.asin(Math.sqrt(h));
+    if (!best || d < best.d) best = { ...k, d };
+  }
+  return best && best.d <= 4.5 ? best : null;
+}
+
+// ---------- rendering ----------
+function popupHtml(r) {
+  const t = state.cfg.types[r.type];
+  const bed = r.bedrooms === 0 ? 'Studio' : `${r.bedrooms} KT`;
+  const inc = r.includes.length ? `Termasuk: ${r.includes.map(esc).join(', ')}` : '';
+  const badges = [
+    r.is_demo ? '<span class="badge demo">DEMO</span>' : '',
+    r.trust === 'bukti' ? '<span class="badge proof">✓ Bukti dicek</span>' : '<span class="badge">✓ Email terverifikasi</span>',
+    r.via_broker === 1 ? `<span class="badge broker">Lewat makelar${r.broker_fee ? ' · fee ' + rp(r.broker_fee) : ''}</span>` : r.via_broker === 0 ? '<span class="badge direct">Langsung pemilik</span>' : '',
+  ].join('');
+  const date = new Date(r.created_at).toLocaleDateString('id', { month: 'short', year: 'numeric' });
+  return `<div class="pop">
+    <div class="price">${rp(r.rent_monthly)} <small>/ bulan</small></div>
+    ${r.period === 'tahun' ? `<div class="meta">Dibayar ${rpFull(r.price)} / tahun</div>` : ''}
+    <div><b>${esc(t)}</b> · ${bed}${r.size_m2 ? ` · ${r.size_m2} m²` : ''}${r.furnished ? ` · ${FURN[r.furnished]}` : ''}</div>
+    <div class="meta">${esc(r.kecamatan)}, ${esc(state.cfg.regions[r.region].name)}${r.building ? ` · ${esc(r.building)}` : ''}</div>
+    ${r.deposit_months != null ? `<div class="meta">Deposit ${r.deposit_months} bln</div>` : ''}
+    ${inc ? `<div class="meta">${inc}</div>` : ''}
+    ${r.note ? `<div class="note">“${esc(r.note)}”</div>` : ''}
+    <div>${badges}</div>
+    <div class="foot"><span class="meta small">${date}${r.move_in_year ? ` · masuk ${r.move_in_year}` : ''}</span>
+      <a href="#" data-report="${esc(r.id)}">Laporkan</a></div>
+  </div>`;
+}
+
+function filtered() {
+  const bed = $('#f-bed').value, max = +$('#f-max').value || Infinity;
+  return state.rents.filter((r) =>
+    (!state.region || r.region === state.region) &&
+    (!state.types.size || state.types.has(r.type)) &&
+    (bed === '' || (bed === '3' ? r.bedrooms >= 3 : r.bedrooms === +bed)) &&
+    r.rent_monthly <= max &&
+    (!$('#f-proof').checked || r.trust === 'bukti') &&
+    (!$('#f-direct').checked || r.via_broker === 0));
+}
+
+function render(fit = false) {
+  const list = filtered();
+  state.map.clear();
+  for (const r of list) state.map.add({ lat: r.lat, lng: r.lng, color: TYPE_COLORS[r.type], html: popupHtml(r), strong: r.trust === 'bukti' });
+  $('#count').textContent = `· ${list.length} data`;
+  if (fit && list.length) state.map.fit(list);
+  renderBroker(list);
+}
+
+function renderChips() {
+  const rc = $('#region-chips');
+  rc.innerHTML = [['', 'Semua', '#999'], ...Object.entries(state.cfg.regions).map(([k, v]) => [k, v.name.replace('Jakarta ', ''), v.color])]
+    .map(([k, n, c]) => `<button class="chip ${state.region === k ? 'on' : ''}" data-region="${k}"><span class="dot" style="background:${c}"></span>${n}</button>`).join('');
+  $('#type-chips').innerHTML = Object.entries(state.cfg.types)
+    .map(([k, n]) => `<button class="chip ${state.types.has(k) ? 'on' : ''}" data-type="${k}"><span class="dot" style="background:${TYPE_COLORS[k]}"></span>${n}</button>`).join('');
+}
+
+function renderStats() {
+  const out = Object.entries(state.cfg.regions).map(([k, v]) => {
+    const s = state.stats[k]; if (!s) return '';
+    const rows = Object.entries(s.byType).map(([t, x]) => `<span>${state.cfg.types[t]}: <b>${x.median ? rp(x.median) : '—'}</b></span>`).join('');
+    return `<div class="stat" data-region="${k}"><span class="name"><span class="dot" style="background:${v.color}"></span>${v.name}</span>
+      <span class="muted small">${s.count} data</span><div class="rows">${rows}</div></div>`;
+  }).join('');
+  $('#stats').innerHTML = out;
+}
+
+function renderBroker(list) {
+  const known = list.filter((r) => r.via_broker != null);
+  if (known.length < 3) { $('#broker-box').innerHTML = ''; return; }
+  const viaBroker = known.filter((r) => r.via_broker === 1);
+  const fees = viaBroker.map((r) => r.broker_fee).filter(Boolean).sort((a, b) => a - b);
+  const medFee = fees.length ? fees[fees.length >> 1] : null;
+  $('#broker-box').innerHTML = `<div class="broker"><b>${Math.round(viaBroker.length / known.length * 100)}%</b> penyewa di filter ini lewat makelar.
+    ${medFee ? `<br>Median fee makelar: <b>${rp(medFee)}</b>.` : ''}<br><span class="small">Bagikan datamu agar lebih banyak orang bisa sewa langsung.</span></div>`;
+}
+
+async function refresh(fit = false) {
+  [state.rents, state.stats] = await Promise.all([api('/api/rents'), api('/api/stats')]);
+  $('#demo-banner').hidden = !(state.rents.length && state.rents.every((r) => r.is_demo));
+  renderStats(); render(fit);
+}
+
+// ---------- submission flow ----------
+const dlgAdd = $('#dlg-add'), form = $('#form-add');
+function showStep(name) { $$('.step', form).forEach((s) => (s.hidden = s.dataset.step !== name)); }
+
+function startPick() {
+  state.pickMode = true; $('#pick-hint').hidden = false; state.map.setCursor('crosshair');
+  if (dlgAdd.open) dlgAdd.close();
+  $('#panel').classList.remove('open');
+}
+function endPick() { state.pickMode = false; $('#pick-hint').hidden = true; state.map.setCursor(''); }
+
+function onMapClick(lat, lng) {
+  if (!state.pickMode) return;
+  const loc = locate(lat, lng);
+  if (!loc) { alert('Titik ini di luar DKI Jakarta (Pusat, Utara, Barat, Selatan, Timur). Coba titik lain.'); return; }
+  state.pick = { lat, lng, loc };
+  state.map.setPick(lat, lng);
+  endPick();
+  $('#loc-label').textContent = `📍 Kec. ${loc.name}, ${state.cfg.regions[loc.region].name}`;
+  showStep('form'); $('#add-error').textContent = '';
+  dlgAdd.showModal();
+}
+
+form.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const fd = new FormData(form);
+  const body = Object.fromEntries([...fd.entries()].filter(([k]) => k !== 'includes' && k !== 'code'));
+  body.includes = fd.getAll('includes');
+  body.price = digits(body.price); body.broker_fee = digits(body.broker_fee);
+  Object.assign(body, { lat: state.pick.lat, lng: state.pick.lng });
+  const btn = $('button[type=submit]', form); btn.disabled = true; $('#add-error').textContent = '';
+  try {
+    const r = await api('/api/rents', { method: 'POST', body: JSON.stringify(body) });
+    state.sub = { id: r.id };
+    showDevCode(r.devCode);
+    showStep('otp'); $('input[name=code]', form).focus();
+  } catch (err) { $('#add-error').textContent = err.message; }
+  finally { btn.disabled = false; }
+});
+
+function showDevCode(code) {
+  $('#devcode').hidden = !code;
+  if (code) $('#devcode').textContent = `Mode pengembangan (email belum diatur): kodenya ${code}`;
+}
+
+$('#btn-verify').onclick = async () => {
+  $('#otp-error').textContent = '';
+  try {
+    const r = await api(`/api/rents/${state.sub.id}/verify`, { method: 'POST', body: JSON.stringify({ code: digits($('input[name=code]', form).value) }) });
+    state.sub.ownerToken = r.ownerToken;
+    $('#done-msg').textContent = r.status === 'visible'
+      ? 'Datamu sudah tampil di peta. Terima kasih sudah membantu sesama penyewa!'
+      : 'Datamu cukup jauh dari harga rata-rata area ini, jadi akan dicek admin dulu sebelum tampil.';
+    showStep('proof'); state.map.clearPick(); refresh();
+  } catch (err) { $('#otp-error').textContent = err.message; }
+};
+
+$('#btn-resend').onclick = async () => {
+  try { const r = await api(`/api/rents/${state.sub.id}/resend`, { method: 'POST' }); showDevCode(r.devCode); $('#otp-error').textContent = 'Kode baru dikirim.'; }
+  catch (err) { $('#otp-error').textContent = err.message; }
+};
+
+$('#btn-proof').onclick = async () => {
+  const f = $('#proof-file').files[0]; $('#proof-error').textContent = '';
+  if (!f) { $('#proof-error').textContent = 'Pilih file dulu.'; return; }
+  if (f.size > 4 * 1024 * 1024) { $('#proof-error').textContent = 'Maksimal 4 MB.'; return; }
+  const file = await new Promise((ok) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.readAsDataURL(f); });
+  try {
+    await api(`/api/rents/${state.sub.id}/proof`, { method: 'POST', body: JSON.stringify({ file, ownerToken: state.sub.ownerToken }) });
+    $('#done-title').textContent = 'Bukti terkirim 🙏';
+    $('#done-msg').textContent = 'Admin akan mengecek dan menghapus file setelahnya. Lencana “Bukti dicek” akan muncul jika disetujui.';
+    $('.proof-box').hidden = true; $('#btn-proof').hidden = true;
+  } catch (err) { $('#proof-error').textContent = err.message; }
+};
+
+function resetForm() {
+  form.reset(); $('.proof-box').hidden = false; $('#btn-proof').hidden = false; $('#done-title').textContent = 'Terima kasih! ✅';
+  $('.broker-fee').hidden = true; state.sub = null;
+}
+
+// ---------- wiring ----------
+function wire() {
+  document.addEventListener('click', async (e) => {
+    const t = e.target.closest('[data-region],[data-type],[data-report],[data-close]');
+    if (!t) return;
+    if (t.dataset.close !== undefined) { t.closest('dialog').close(); return; }
+    if (t.dataset.report) {
+      e.preventDefault();
+      const reason = prompt('Kenapa data ini salah? (cth. harga tidak masuk akal, spam)');
+      if (reason == null) return;
+      try { await api(`/api/rents/${t.dataset.report}/report`, { method: 'POST', body: JSON.stringify({ reason }) }); alert('Terima kasih, laporan diterima.'); }
+      catch (err) { alert(err.message); }
+      return;
+    }
+    if (t.dataset.region !== undefined) { state.region = state.region === t.dataset.region ? '' : t.dataset.region; }
+    if (t.dataset.type) { state.types.has(t.dataset.type) ? state.types.delete(t.dataset.type) : state.types.add(t.dataset.type); }
+    renderChips(); render(true);
+  });
+  ['#f-bed', '#f-max', '#f-proof', '#f-direct'].forEach((s) => $(s).addEventListener('change', () => render()));
+  $('#btn-add').onclick = () => { resetForm(); startPick(); };
+  $('#btn-repick').onclick = startPick;
+  $('#pick-cancel').onclick = () => { endPick(); state.map.clearPick(); };
+  $('#btn-about').onclick = $('#link-about').onclick = (e) => { e.preventDefault(); $('#dlg-about').showModal(); };
+  $('#panel-toggle').onclick = () => $('#panel').classList.toggle('open');
+  dlgAdd.addEventListener('close', () => { if (!state.pickMode) state.map.clearPick(); });
+  form.addEventListener('change', (e) => { if (e.target.name === 'via_broker') $('.broker-fee').hidden = e.target.value !== '1'; });
+  form.price.addEventListener('input', (e) => { const d = digits(e.target.value); e.target.value = d ? Number(d).toLocaleString('id') : ''; });
+  form.broker_fee.addEventListener('input', (e) => { const d = digits(e.target.value); e.target.value = d ? Number(d).toLocaleString('id') : ''; });
+}
+
+(async function init() {
+  state.cfg = await api('/api/config');
+  if (state.cfg.promo) { const p = $('#promo'); p.hidden = false; p.textContent = state.cfg.promo.text; if (state.cfg.promo.url) p.href = state.cfg.promo.url; }
+  try { state.map = state.cfg.mapsKey ? await googleAdapter($('#map'), state.cfg.mapsKey) : await leafletAdapter($('#map')); }
+  catch { state.map = await leafletAdapter($('#map')); }
+  state.map.onClick(onMapClick);
+  renderChips(); wire();
+  await refresh();
+})();

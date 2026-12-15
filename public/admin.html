@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Admin · Sewa Jakarta</title>
+  <link rel="stylesheet" href="/app.css">
+  <style>
+    body { display: block; }
+    .wrap { max-width: 1000px; margin: 0 auto; padding: 1rem; }
+    .counts { display: flex; gap: .6rem; flex-wrap: wrap; margin: .8rem 0; }
+    .counts span { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: .35rem .7rem; font-size: .85rem; }
+    .item { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: .9rem; margin-bottom: .7rem; display: grid; grid-template-columns: 1fr auto; gap: .6rem; }
+    .item .acts { display: flex; flex-direction: column; gap: .35rem; min-width: 150px; }
+    .item .why { color: #b42318; font-size: .85rem; }
+    .item img, .item iframe { max-width: 100%; max-height: 420px; border: 1px solid var(--line); border-radius: 6px; margin-top: .5rem; }
+    .login { display: flex; gap: .5rem; max-width: 420px; }
+    button.ok { background: var(--ok); color: #fff; border-color: var(--ok); }
+    button.danger { color: #b42318; }
+  </style>
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><strong>Sewa<span>Jakarta</span></strong><small>Panel moderasi</small></div>
+    <div class="top-actions"><a href="/api/admin/export.csv" id="export" class="small">Ekspor CSV</a></div>
+  </header>
+  <div class="wrap">
+    <form class="login" id="login">
+      <input type="password" id="token" placeholder="Admin token" autocomplete="current-password">
+      <button class="primary">Masuk</button>
+    </form>
+    <div class="counts" id="counts"></div>
+    <p class="muted small">Antrean: data yang ditandai (outlier / dilaporkan) dan bukti dokumen yang menunggu dicek. File bukti dihapus otomatis setelah disetujui/ditolak.</p>
+    <div id="list"></div>
+  </div>
+  <script type="module" src="/admin.js"></script>
+</body>
+</html>
