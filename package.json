@@ -1,0 +1,13 @@
+{
+  "name": "sewa-jakarta",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Crowdsourced, verified rent map for Jakarta — harga sewa asli dari penyewa, bukan makelar.",
+  "type": "module",
+  "engines": { "node": ">=22.5" },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env server.js",
+    "seed:demo": "node --env-file-if-exists=.env scripts/demo-data.js seed",
+    "unseed:demo": "node --env-file-if-exists=.env scripts/demo-data.js clear"
+  }
+}
