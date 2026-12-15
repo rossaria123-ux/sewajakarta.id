@@ -20,9 +20,11 @@ const owned = () => { try { return JSON.parse(localStorage.getItem(OWN_KEY) || '
 const saveOwned = (id, token) => { const o = owned(); o[id] = token; localStorage.setItem(OWN_KEY, JSON.stringify(o)); };
 const dropOwned = (id) => { const o = owned(); delete o[id]; localStorage.setItem(OWN_KEY, JSON.stringify(o)); };
 
+const LAYERS = { rent: 'Harga sewa (data)', owner: 'Tempat tersedia', seeker: 'Pencari sewa' };
+const freshFilters = () => ({ region: '', types: new Set(), bed: '', max: 0, direct: false, layers: new Set(Object.keys(LAYERS)) });
 const state = {
-  cfg: null, rents: [], stats: {}, refs: [], pick: null, pickMode: false,
-  f: { region: '', types: new Set(), bed: '', max: 0, direct: false },
+  cfg: null, rents: [], listings: [], stats: {}, refs: [], pick: null, pickMode: false, pickFor: 'rent',
+  f: freshFilters(),
 };
 
 async function api(path, opts = {}) {
@@ -68,6 +70,7 @@ async function googleAdapter(el, key) {
     label(lat, lng, html, onClick) { const l = new Label(new g.LatLng(lat, lng), html, onClick); l.setMap(map); labels.push(l); },
     popup(lat, lng, html) { info.setContent(html); info.setPosition({ lat, lng }); info.open({ map }); infoOpen = true; },
     closePopup() { info.close(); infoOpen = false; },
+    refit() {},
     onClick(cb) { map.addListener('click', (e) => { if (infoOpen) { info.close(); infoOpen = false; return; } cb(e.latLng.lat(), e.latLng.lng()); }); },
     onZoom(cb) { map.addListener('idle', cb); },
     zoom() { return map.getZoom(); },
@@ -86,7 +89,7 @@ async function leafletAdapter(el) {
   L.control.zoom({ position: 'bottomright' }).addTo(map);
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(map);
   const layer = L.layerGroup().addTo(map);
-  let pickMarker = null, lastClose = 0;
+  let pickMarker = null, lastClose = 0, cur = null;
   map.on('popupclose', () => { lastClose = Date.now(); });
   return {
     clear() { layer.clearLayers(); },
@@ -94,8 +97,18 @@ async function leafletAdapter(el) {
       const m = L.marker([lat, lng], { icon: L.divIcon({ className: 'lf-label', html, iconSize: null }), riseOnHover: true }).addTo(layer);
       if (onClick) m.on('click', onClick);
     },
-    popup(lat, lng, html) { L.popup({ maxWidth: 320, minWidth: 250, autoPanPaddingTopLeft: [10, 120] }).setLatLng([lat, lng]).setContent(html).openOn(map); },
+    popup(lat, lng, html) {
+      cur = L.popup({ maxWidth: 320, minWidth: 250, autoPanPaddingTopLeft: [10, 130] }).setLatLng([lat, lng]).setContent(html).openOn(map);
+      setTimeout(() => this.refit(), 300);
+      cur.getElement().querySelectorAll('img').forEach((img) => img.addEventListener('load', () => this.refit(), { once: true }));
+    },
     closePopup() { map.closePopup(); },
+    // Keep the whole popup below the floating search bar (it can grow after photos/contacts load).
+    refit() {
+      if (!cur || !map.hasLayer(cur)) return;
+      const top = cur.getElement().getBoundingClientRect().top, minTop = $('.topbar').getBoundingClientRect().bottom + 8;
+      if (top < minTop) map.panBy([0, top - minTop], { animate: false });
+    },
     onClick(cb) { map.on('click', (e) => { if (Date.now() - lastClose < 350) return; cb(e.latlng.lat, e.latlng.lng); }); },
     onZoom(cb) { map.on('zoomend', cb); },
     zoom() { return map.getZoom(); },
@@ -124,6 +137,7 @@ function locate(lat, lng) {
 // ---------- filters ----------
 function filtered() {
   const f = state.f;
+  if (!f.layers.has('rent')) return [];
   return state.rents.filter((r) =>
     (!f.region || r.region === f.region) &&
     (!f.types.size || f.types.has(r.type)) &&
@@ -131,7 +145,14 @@ function filtered() {
     (!f.max || r.rent_monthly <= f.max) &&
     (!f.direct || r.via_broker === 0));
 }
-const filterActive = () => !!(state.f.region || state.f.types.size || state.f.bed !== '' || state.f.max || state.f.direct);
+// Landlord listings follow the same filters (asking price); seekers only follow region/type.
+function filteredListings() {
+  const f = state.f;
+  return state.listings.filter((l) => f.layers.has(l.kind) && (!f.region || l.region === f.region) && (l.kind === 'seeker'
+    ? (!f.types.size || l.type.split(',').some((t) => f.types.has(t)))
+    : (!f.types.size || f.types.has(l.type)) && (f.bed === '' || (f.bed === '3' ? l.bedrooms >= 3 : l.bedrooms === +f.bed)) && (!f.max || l.rent_monthly <= f.max)));
+}
+const filterActive = () => !!(state.f.region || state.f.types.size || state.f.bed !== '' || state.f.max || state.f.direct || state.f.layers.size < 3);
 
 function renderFilterChips() {
   const f = state.f;
@@ -142,9 +163,12 @@ function renderFilterChips() {
   $('#bed-chips').innerHTML = [['', 'Semua'], ['0', 'Studio'], ['1', '1'], ['2', '2'], ['3', '3+']].map(([v, n]) => chip(f.bed === v, `data-f-bed="${v}"`, n)).join('');
   $('#max-chips').innerHTML = [[0, 'Semua'], [1.5e6, '≤ 1,5 jt'], [3e6, '≤ 3 jt'], [5e6, '≤ 5 jt'], [10e6, '≤ 10 jt'], [20e6, '≤ 20 jt']]
     .map(([v, n]) => chip(f.max === v, `data-f-max="${v}"`, n)).join('');
+  $('#layer-chips').innerHTML = Object.entries(LAYERS).map(([k, n]) => chip(f.layers.has(k), `data-f-layer="${k}"`, n,
+    k === 'owner' ? '#1f8a4c' : k === 'seeker' ? '#7b3fbf' : '#999')).join('');
   $('#f-direct').checked = f.direct;
-  const n = filtered().length;
-  $('#filter-apply').textContent = `Tampilkan ${n.toLocaleString('id')} sewa`;
+  const n = filtered().length + filteredListings().length;
+  $('#filter-apply').textContent = `Tampilkan ${n.toLocaleString('id')} pin`;
+  $('#btn-avail').classList.toggle('on', f.layers.size === 1 && f.layers.has('owner'));
   $('#filter-dot').hidden = !filterActive();
 }
 
@@ -187,32 +211,88 @@ function popupHtml(r) {
   </div>`;
 }
 
+function listingPinHtml(l) {
+  if (l.kind === 'seeker') return `<div class="pin seek" style="--c:#7b3fbf">🔎 <b>Cari</b> ≤${rpShort(l.rent_monthly)}</div>`;
+  return `<div class="pin avail" style="--c:#1f8a4c"><i class="tag">TERSEDIA</i><b>${bedShort(l)}</b> ${rpShort(l.rent_monthly)}${l.photos.length ? ' 📷' : ''}</div>`;
+}
+
+// Area median from renters' real data, to put an asking price in context.
+function areaContext(l) {
+  const v = state.rents.filter((r) => r.kecamatan === l.kecamatan && r.type === l.type && !r.unusual && !r.reports &&
+    (l.type === 'kos' || Math.min(r.bedrooms, 3) === Math.min(l.bedrooms, 3))).map((r) => r.rent_monthly);
+  if (v.length < 3) return '';
+  const m = median(v), d = Math.round((l.rent_monthly / m - 1) * 100);
+  const word = Math.abs(d) < 10 ? 'sekitar' : d > 0 ? `${d}% di atas` : `${-d}% di bawah`;
+  return `<div class="ctx ${d >= 25 ? 'hi' : d <= -10 ? 'lo' : ''}">📊 ${word} median sewa asli serupa di Kec. ${esc(l.kecamatan)} (${rp(m)}, ${v.length} data)</div>`;
+}
+
+function listingPopupHtml(l) {
+  const contact = `<div class="contact" data-contact-box="${esc(l.id)}"><button class="btn primary wide" data-contact="${esc(l.id)}">Lihat kontak</button></div>`;
+  const foot = `<div class="foot"><span>Dipasang ${ago(l.created_at)}</span><a href="#" data-lreport="${esc(l.id)}">Laporkan</a></div>`;
+  const who = l.name ? `<b>${esc(l.name)}</b> · ` : '';
+  if (l.kind === 'seeker') {
+    const types = l.type.split(',').map((t) => state.cfg.types[t]).join(' / ');
+    return `<div class="pop">
+      <div class="kind seek">🔎 SEDANG MENCARI SEWA</div>
+      <div class="price">≤ ${rp(l.rent_monthly)} <small>/ bulan</small></div>
+      <div class="meta">${who}${esc(types)}${l.bedrooms ? ` · min. ${l.bedrooms} kamar` : ''} · radius ${l.radius_km} km dari Kec. ${esc(l.kecamatan)}</div>
+      ${l.note ? `<div class="note">“${esc(l.note)}”</div>` : ''}
+      <p class="why">Punya tempat yang cocok? Hubungi langsung. Tanpa makelar.</p>
+      ${contact}${foot}</div>`;
+  }
+  const bed = l.type === 'kos' ? '' : l.bedrooms === 0 ? ' · Studio' : ` · ${l.bedrooms} kamar`;
+  const facts = [['Deposit', l.deposit_months != null ? `${l.deposit_months} bulan` : '—'], ['Furnitur', l.furnished ? FURN[l.furnished] : '—'], ['Luas', l.size_m2 ? `${l.size_m2} m²` : '—']];
+  return `<div class="pop">
+    ${l.photos.length ? `<div class="gallery">${l.photos.map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="Foto" loading="lazy"></a>`).join('')}</div>` : ''}
+    <div class="kind avail">🟢 TERSEDIA · LANGSUNG PEMILIK</div>
+    <div class="price">${rp(l.rent_monthly)} <small>/ bulan</small></div>
+    <div class="meta">${who}${esc(state.cfg.types[l.type])}${bed}${l.period === 'tahun' ? ` · ${rpFull(l.price)}/tahun` : ''}</div>
+    <div class="meta">${l.building ? `${esc(l.building)} · ` : ''}Kec. ${esc(l.kecamatan)}, ${esc(state.cfg.regions[l.region].name)}</div>
+    ${areaContext(l)}
+    ${l.note ? `<div class="note">“${esc(l.note)}”</div>` : ''}
+    <div class="facts2">${facts.map(([k, v]) => `<span>${k}</span><b>${esc(v)}</b>`).join('')}</div>
+    ${l.includes.length ? `<div class="meta small">Termasuk: ${l.includes.map((x) => esc(INC[x] || x)).join(', ')}</div>` : ''}
+    ${contact}
+    <div class="acts"><a class="act" href="https://www.google.com/maps/dir/?api=1&destination=${l.lat},${l.lng}" target="_blank" rel="noopener">Rute</a>
+      <a class="act" href="#" data-lshare="${esc(l.id)}">Bagikan</a></div>
+    ${l.reports ? `<div class="badges"><span class="badge rep">${l.reports} laporan</span></div>` : ''}
+    ${foot}</div>`;
+}
+
+function openListing(l) { state.map.popup(l.lat, l.lng, listingPopupHtml(l)); setTimeout(() => state.map.refit?.(), 450); }
+
 function render(fit = false) {
-  const list = filtered();
+  const rents = filtered(), lists = filteredListings();
+  const items = [
+    ...rents.map((r) => ({ lat: r.lat, lng: r.lng, kind: 'rent', r, html: () => pinHtml(r), open: () => openPin(r) })),
+    ...lists.map((l) => ({ lat: l.lat, lng: l.lng, kind: l.kind, r: l, html: () => listingPinHtml(l), open: () => openListing(l) })),
+  ];
   state.map.clear();
   const z = state.map.zoom();
-  if (z >= 15 || list.length < 40) {
-    for (const r of list) state.map.label(r.lat, r.lng, pinHtml(r), () => openPin(r));
+  if (z >= 15 || items.length < 40) {
+    for (const it of items) state.map.label(it.lat, it.lng, it.html(), it.open);
   } else {
     // Group pins that would overlap into "N sewa" bubbles; tap to zoom in.
     const deg = (360 / (256 * 2 ** z)) * 96;
     const cells = new Map();
-    for (const r of list) {
-      const k = `${Math.floor(r.lng / deg)}:${Math.floor(r.lat / deg)}`;
-      (cells.get(k) || cells.set(k, []).get(k)).push(r);
+    for (const it of items) {
+      const k = `${Math.floor(it.lng / deg)}:${Math.floor(it.lat / deg)}`;
+      (cells.get(k) || cells.set(k, []).get(k)).push(it);
     }
     for (const g of cells.values()) {
-      if (g.length === 1) { const r = g[0]; state.map.label(r.lat, r.lng, pinHtml(r), () => openPin(r)); continue; }
+      if (g.length === 1) { const it = g[0]; state.map.label(it.lat, it.lng, it.html(), it.open); continue; }
       const lat = g.reduce((a, r) => a + r.lat, 0) / g.length, lng = g.reduce((a, r) => a + r.lng, 0) / g.length;
-      const med = median(g.filter((r) => !r.unusual).map((r) => r.rent_monthly));
-      state.map.label(lat, lng, `<div class="cluster"><b>${g.length} sewa</b>${med ? `<span>median ${rpShort(med)}</span>` : ''}</div>`,
+      const nRent = g.filter((it) => it.kind === 'rent').length, nAvail = g.filter((it) => it.kind === 'owner').length;
+      const med = median(g.filter((it) => it.kind === 'rent' && !it.r.unusual).map((it) => it.r.rent_monthly));
+      state.map.label(lat, lng, `<div class="cluster"><b>${nRent ? `${nRent} sewa` : `${g.length} pin`}</b>${med ? `<span>median ${rpShort(med)}</span>` : ''}${nAvail ? `<i>${nAvail} tersedia</i>` : ''}</div>`,
         () => state.map.setView(lat, lng, Math.min(z + 2, 17)));
     }
   }
+  const avail = state.listings.filter((l) => l.kind === 'owner').length;
   $('#pin-count').textContent = filterActive()
-    ? `${list.length.toLocaleString('id')} dari ${state.rents.length.toLocaleString('id')} sewa (filter aktif)`
-    : `${state.rents.length.toLocaleString('id')} sewa dipetakan`;
-  if (fit && list.length) state.map.fit(list);
+    ? `${items.length.toLocaleString('id')} pin cocok dengan filter`
+    : `${state.rents.length.toLocaleString('id')} sewa dipetakan${avail ? ` · ${avail} tersedia` : ''}`;
+  if (fit && items.length) state.map.fit(items);
 }
 
 function openPin(r) { state.map.popup(r.lat, r.lng, popupHtml(r)); }
@@ -228,7 +308,9 @@ function spotHtml(lat, lng, loc) {
     <div class="title">📍 Kec. ${esc(loc.name)}</div>
     <div class="meta">${esc(state.cfg.regions[loc.region].name)}</div>
     ${rows ? `<div class="facts2">${rows}</div><div class="meta small">Median sewa/bulan (jumlah data)</div>` : '<p class="why">Belum ada data di kecamatan ini. Jadi yang pertama!</p>'}
-    <button class="btn primary wide" data-pin-here="${lat},${lng}">+ Pin sewa yang kamu bayar di sini</button>
+    <button class="btn primary wide" data-pin-here="${lat},${lng}" data-for="rent">+ Pin sewa yang kamu bayar di sini</button>
+    ${state.cfg.listings ? `<button class="btn wide" data-pin-here="${lat},${lng}" data-for="owner">🏠 Sewakan tempatku di sini</button>
+    <button class="btn wide" data-pin-here="${lat},${lng}" data-for="seeker">🔎 Saya cari sewa di sekitar sini</button>` : ''}
     <button class="btn wide" data-check-here="${esc(loc.name)}">Cek harga wajar di area ini</button>
   </div>`;
 }
@@ -270,7 +352,8 @@ function renderRefs() {
 }
 
 async function refresh(fit = false) {
-  [state.rents, state.stats, state.refs] = await Promise.all([api('/api/rents'), api('/api/stats'), api('/api/benchmarks').catch(() => [])]);
+  [state.rents, state.stats, state.refs, state.listings] = await Promise.all([api('/api/rents'), api('/api/stats'),
+    api('/api/benchmarks').catch(() => []), state.cfg.listings ? api('/api/listings').catch(() => []) : []]);
   renderRefs(); renderCounters(); renderStats();
   $('#demo-banner').hidden = !(state.rents.length && state.rents.every((r) => r.is_demo));
   render(fit);
@@ -293,7 +376,14 @@ async function sharePin(id) {
 const dlgAdd = $('#dlg-add'), form = $('#form-add');
 function showStep(name) { $$('.step', form).forEach((s) => (s.hidden = s.dataset.step !== name)); }
 
-function startPick() {
+const PICK_TEXT = {
+  rent: 'Ketuk lokasi tempat tinggalmu di peta, atau cari namanya di atas',
+  owner: 'Ketuk lokasi tempat yang mau kamu sewakan, atau cari namanya di atas',
+  seeker: 'Ketuk area tempat kamu mau tinggal, atau cari namanya di atas',
+};
+function startPick(forWhat = 'rent') {
+  state.pickFor = forWhat; $('#pick-text').textContent = PICK_TEXT[forWhat];
+  $$('dialog[open]').forEach((d) => d.close());
   state.pickMode = true; $('#pick-hint').hidden = false; state.map.setCursor('crosshair'); state.map.closePopup();
   if (dlgAdd.open) dlgAdd.close();
 }
@@ -311,8 +401,12 @@ function openForm(lat, lng) {
   return true;
 }
 
+function openFor(forWhat, lat, lng) {
+  return forWhat === 'rent' ? openForm(lat, lng) : openListingForm(forWhat, lat, lng);
+}
+
 function onMapClick(lat, lng) {
-  if (state.pickMode) { openForm(lat, lng); return; }
+  if (state.pickMode) { openFor(state.pickFor, lat, lng); return; }
   const loc = locate(lat, lng);
   if (!loc) return;
   state.map.popup(lat, lng, spotHtml(lat, lng, loc));
@@ -359,14 +453,14 @@ async function runSearch() {
 }
 
 // Use the place name as the building name, unless it's just a street or the user typed one.
-function prefillBuilding(r) {
-  if (dlgAdd.open && !form.building.value && !/^(jalan|jl\.?|gang|gg\.?)\s/i.test(r.name)) form.building.value = r.name.slice(0, 80);
+function prefillBuilding(r, f = form) {
+  if (f.closest('dialog').open && !f.building.value && !/^(jalan|jl\.?|gang|gg\.?)\s/i.test(r.name)) f.building.value = r.name.slice(0, 80);
 }
 
 function chooseResult(i) {
   const r = searchResults[i]; if (!r) return;
   closeResults(); $('#search-q').value = r.name; $('#search-q').blur();
-  if (state.pickMode) { if (openForm(r.lat, r.lng)) prefillBuilding(r); return; }
+  if (state.pickMode) { if (openFor(state.pickFor, r.lat, r.lng) && state.pickFor !== 'seeker') prefillBuilding(r, state.pickFor === 'owner' ? $('#form-owner') : form); return; }
   state.map.setView(r.lat, r.lng, 16);
   const loc = locate(r.lat, r.lng);
   if (loc) setTimeout(() => { state.map.popup(r.lat, r.lng, spotHtml(r.lat, r.lng, loc).replace('📍 Kec.', `📍 ${esc(r.name)}<br><small>Kec.</small>`)); state.lastSearch = r; }, 50);
@@ -437,15 +531,120 @@ async function runCheck(e) {
 }
 
 // ---------- Turnstile (bot check) ----------
+// One widget per form; tokens are kept per container.
 let turnstileId = null, turnstileToken = null;
-async function mountTurnstile() {
+const tsWidgets = {};
+async function tsMount(sel) {
   const key = state.cfg.turnstileSiteKey; if (!key) return;
   if (!window.turnstile) await loadScript('https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit');
-  if (turnstileId !== null) { window.turnstile.reset(turnstileId); turnstileToken = null; return; }
-  turnstileId = window.turnstile.render('#turnstile-box', {
+  const w = tsWidgets[sel] || (tsWidgets[sel] = { id: null, token: null });
+  if (w.id !== null) { window.turnstile.reset(w.id); w.token = null; return; }
+  w.id = window.turnstile.render(sel, {
     sitekey: key, language: 'id', appearance: 'interaction-only',
-    callback: (t) => { turnstileToken = t; }, 'expired-callback': () => { turnstileToken = null; },
+    callback: (t) => { w.token = t; if (sel === '#turnstile-box') turnstileToken = t; },
+    'expired-callback': () => { w.token = null; if (sel === '#turnstile-box') turnstileToken = null; },
   });
+  if (sel === '#turnstile-box') turnstileId = w.id;
+}
+const mountTurnstile = () => tsMount('#turnstile-box');
+const tsToken = (sel) => tsWidgets[sel]?.token || null;
+const tsReset = (sel) => { const w = tsWidgets[sel]; if (w?.id != null) { window.turnstile.reset(w.id); w.token = null; } };
+
+// ---------- landlord listings / seeker pins ----------
+const LFORM = { owner: { dlg: '#dlg-owner', form: '#form-owner', ts: '#dlg-owner .ts-box' }, seeker: { dlg: '#dlg-seek', form: '#form-seek', ts: '#dlg-seek .ts-box' } };
+let ownerPhotos = []; // JPEG data URLs, resized in the browser
+
+function openListingForm(kind, lat, lng) {
+  const loc = locate(lat, lng);
+  if (!loc) { alert('Titik ini di luar DKI Jakarta. Coba titik lain.'); return false; }
+  const c = LFORM[kind], f = $(c.form);
+  state.pick = { lat, lng, loc };
+  state.map.closePopup(); state.map.setPick(lat, lng); endPick();
+  $('.loc-label', f).textContent = `📍 Kec. ${loc.name}, ${state.cfg.regions[loc.region].name}`;
+  $$('.step', f).forEach((s) => (s.hidden = s.dataset.step !== 'form'));
+  $('.error', f).textContent = '';
+  if (kind === 'owner') updateAreaHint();
+  $(c.dlg).showModal();
+  tsMount(c.ts).catch(() => {});
+  return true;
+}
+
+function resetListingForm(kind) {
+  const f = $(LFORM[kind].form); f.reset(); $$('details', f).forEach((d) => (d.open = false));
+  if (kind === 'owner') { ownerPhotos = []; renderThumbs(); }
+}
+
+function updateAreaHint() {
+  const f = $('#form-owner'), hint = $('.area-hint', f), loc = state.pick?.loc;
+  const type = f.type.value; if (!loc || !type) { hint.textContent = ''; return; }
+  const bed = +f.bedrooms.value;
+  const v = state.rents.filter((r) => r.kecamatan === loc.name && r.type === type && !r.unusual && !r.reports &&
+    (type === 'kos' || Math.min(r.bedrooms, 3) === Math.min(bed, 3))).map((r) => r.rent_monthly);
+  hint.textContent = v.length >= 3 ? `📊 Sewa asli serupa di Kec. ${loc.name}: median ${rp(median(v))}/bulan (${v.length} data). Harga wajar lebih cepat laku.` : '';
+}
+
+function resizePhoto(file) {
+  return new Promise((ok, fail) => {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => {
+      const scale = Math.min(1, 1280 / Math.max(img.width, img.height));
+      const c = document.createElement('canvas'); c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url); ok(c.toDataURL('image/jpeg', 0.8));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); fail(new Error('Foto tidak bisa dibaca')); };
+    img.src = url;
+  });
+}
+function renderThumbs() {
+  $('#owner-thumbs').innerHTML = ownerPhotos.map((d, i) => `<span class="thumb"><img src="${d}" alt=""><button type="button" data-rm-photo="${i}" aria-label="Hapus foto">×</button></span>`).join('');
+  $('.add-photo').hidden = ownerPhotos.length >= 5;
+}
+
+async function submitListing(kind, e) {
+  e.preventDefault();
+  const c = LFORM[kind], f = $(c.form), fd = new FormData(f), err = (m) => { $('.error', f).textContent = m; };
+  const body = Object.fromEntries([...fd.entries()].filter(([k]) => !['includes', 'types'].includes(k)));
+  body.includes = fd.getAll('includes'); body.types = fd.getAll('types');
+  if (kind === 'owner') {
+    if (!body.type) return err('Pilih jenis hunian.');
+    if (!digits(body.price)) return err('Isi harga sewa.');
+    if (!body.is_owner) return err('Centang bahwa kamu pemilik/pengelola langsung.');
+    body.price = digits(body.price); body.photos = ownerPhotos;
+  } else {
+    if (!body.types.length) return err('Pilih minimal satu jenis hunian.');
+    if (!digits(body.budget)) return err('Isi budget maksimal.');
+    body.budget = digits(body.budget);
+  }
+  if (!body.whatsapp || !body.email) return err('Isi WhatsApp dan email supaya bisa dihubungi.');
+  Object.assign(body, { kind, lat: state.pick.lat, lng: state.pick.lng, turnstile: tsToken(c.ts) });
+  const btn = $('button[type=submit]', f); btn.disabled = true; err('');
+  try {
+    const r = await api('/api/listings', { method: 'POST', body: JSON.stringify(body) });
+    const sent = $('[data-step=sent]', f);
+    sent.innerHTML = `<div class="done-emoji">📬</div><h3 class="center">Cek emailmu</h3>
+      <p class="center">Kami kirim link ke <b>${esc(body.email)}</b>. Klik link itu untuk menayangkan ${kind === 'owner' ? 'iklanmu' : 'pencarianmu'} di peta.
+      Tidak ada di inbox? Cek folder Spam/Promosi.</p>
+      ${r.devLink ? `<p class="small center">Mode lokal: <a href="${esc(r.devLink)}">buka link konfirmasi</a></p>` : ''}
+      <button type="button" class="btn primary wide" data-close>Oke</button>`;
+    $$('.step', f).forEach((s) => (s.hidden = s.dataset.step !== 'sent'));
+    state.map.clearPick(); resetListingForm(kind);
+  } catch (e2) { err(e2.message); tsReset(c.ts); }
+  finally { btn.disabled = false; }
+}
+
+async function showContact(id, box) {
+  try {
+    const c = await api(`/api/listings/${id}/contact`, { method: 'POST' });
+    const l = state.listings.find((x) => x.id === id);
+    const msg = l?.kind === 'seeker'
+      ? `Halo${c.name ? ' ' + c.name : ''}, saya lihat pencarian sewamu di Sewa Jakarta. Saya punya tempat yang mungkin cocok.`
+      : `Halo${c.name ? ' ' + c.name : ''}, saya lihat iklan ${l ? state.cfg.types[l.type] : 'tempat'} Anda di Sewa Jakarta${l ? ` (Kec. ${l.kecamatan}, ${rp(l.rent_monthly)}/bulan)` : ''}. Apakah masih tersedia?`;
+    box.innerHTML = `<a class="btn wa wide" href="https://wa.me/${encodeURIComponent(c.whatsapp)}?text=${encodeURIComponent(msg)}" target="_blank" rel="noopener">WhatsApp +${esc(c.whatsapp)}</a>
+      <a class="btn wide" href="mailto:${esc(c.email)}?subject=${encodeURIComponent('Sewa Jakarta')}&body=${encodeURIComponent(msg)}">Email ${esc(c.email)}</a>
+      <p class="small muted">Jangan transfer uang sebelum melihat tempatnya langsung.</p>`;
+    state.map.refit?.();
+  } catch (e) { box.innerHTML = `<p class="error">${esc(e.message)}</p>`; }
 }
 
 // ---------- wiring ----------
@@ -460,10 +659,32 @@ function wire() {
 
     const pinHere = t.closest('[data-pin-here]');
     if (pinHere) {
-      const [lat, lng] = pinHere.dataset.pinHere.split(',').map(Number);
-      resetForm(); if (openForm(lat, lng) && state.lastSearch) prefillBuilding(state.lastSearch);
+      const [lat, lng] = pinHere.dataset.pinHere.split(',').map(Number), kind = pinHere.dataset.for || 'rent';
+      if (kind === 'rent') resetForm(); else resetListingForm(kind);
+      if (openFor(kind, lat, lng) && state.lastSearch && kind !== 'seeker') prefillBuilding(state.lastSearch, kind === 'owner' ? $('#form-owner') : form);
       state.lastSearch = null; return;
     }
+    const cbtn = t.closest('[data-contact]');
+    if (cbtn) { cbtn.disabled = true; showContact(cbtn.dataset.contact, cbtn.closest('[data-contact-box]')); return; }
+    const lshare = t.closest('[data-lshare]');
+    if (lshare) {
+      e.preventDefault();
+      const l = state.listings.find((x) => x.id === lshare.dataset.lshare); if (!l) return;
+      const url = `${siteUrl()}#listing=${l.id}`, txt = `Disewakan langsung pemilik: ${state.cfg.types[l.type]} di Kec. ${l.kecamatan}, ${rp(l.rent_monthly)}/bulan`;
+      if (navigator.share) { navigator.share({ title: 'Sewa Jakarta', text: txt, url }).catch(() => {}); } else window.open(waLink(`${txt} ${url}`), '_blank', 'noopener');
+      return;
+    }
+    const lrep = t.closest('[data-lreport]');
+    if (lrep) {
+      e.preventDefault();
+      const reason = prompt('Kenapa iklan ini bermasalah? (cth. makelar, sudah tersewa, penipuan, foto palsu)');
+      if (reason == null) return;
+      try { await api(`/api/listings/${lrep.dataset.lreport}/report`, { method: 'POST', body: JSON.stringify({ reason }) }); alert('Terima kasih. Iklan yang dilaporkan 3 orang otomatis hilang.'); }
+      catch (err) { alert(err.message); }
+      return;
+    }
+    const rmp = t.closest('[data-rm-photo]');
+    if (rmp) { ownerPhotos.splice(+rmp.dataset.rmPhoto, 1); renderThumbs(); return; }
     const checkHere = t.closest('[data-check-here]');
     if (checkHere) { openCheck(checkHere.dataset.checkHere); return; }
 
@@ -490,9 +711,10 @@ function wire() {
     const go = t.closest('[data-goto-region]');
     if (go) { state.f.region = go.dataset.gotoRegion; $('#dlg-info').close(); renderFilterChips(); render(true); return; }
 
-    const fc = t.closest('[data-f-region],[data-f-type],[data-f-bed],[data-f-max]');
+    const fc = t.closest('[data-f-region],[data-f-type],[data-f-bed],[data-f-max],[data-f-layer]');
     if (fc) {
       const d = fc.dataset, f = state.f;
+      if (d.fLayer) { f.layers.has(d.fLayer) ? f.layers.delete(d.fLayer) : f.layers.add(d.fLayer); if (!f.layers.size) f.layers.add(d.fLayer); }
       if (d.fRegion !== undefined) f.region = d.fRegion;
       if (d.fType) f.types.has(d.fType) ? f.types.delete(d.fType) : f.types.add(d.fType);
       if (d.fBed !== undefined) f.bed = d.fBed;
@@ -506,22 +728,39 @@ function wire() {
   // Click on the dark backdrop closes a dialog.
   $$('dialog').forEach((d) => d.addEventListener('click', (e) => { if (e.target === d) d.close(); }));
 
-  $('#btn-add').onclick = () => { resetForm(); startPick(); };
+  $('#btn-add').onclick = () => { resetForm(); startPick('rent'); };
   $('#btn-filter').onclick = () => { renderFilterChips(); $('#dlg-filter').showModal(); };
   $('#dlg-filter').addEventListener('close', () => render(true));
   $('#f-direct').onchange = (e) => { state.f.direct = e.target.checked; renderFilterChips(); };
-  $('#filter-clear').onclick = (e) => { e.preventDefault(); state.f = { region: '', types: new Set(), bed: '', max: 0, direct: false }; renderFilterChips(); };
+  $('#filter-clear').onclick = (e) => { e.preventDefault(); state.f = freshFilters(); renderFilterChips(); };
+  $('#btn-avail').onclick = () => {
+    const only = state.f.layers.size === 1 && state.f.layers.has('owner');
+    state.f.layers = only ? new Set(Object.keys(LAYERS)) : new Set(['owner']);
+    renderFilterChips(); render(!only && state.listings.some((l) => l.kind === 'owner'));
+    if (!only && !state.listings.some((l) => l.kind === 'owner')) alert('Belum ada tempat tersedia. Punya tempat untuk disewakan? Ketuk "🏠 Sewakan tempatku".');
+  };
+  $('#btn-seek').onclick = () => { resetListingForm('seeker'); startPick('seeker'); };
+  $('#btn-owner').onclick = () => { resetListingForm('owner'); startPick('owner'); };
+  $('#form-owner').addEventListener('submit', (e) => submitListing('owner', e));
+  $('#form-seek').addEventListener('submit', (e) => submitListing('seeker', e));
+  $('#form-owner').addEventListener('change', (e) => { if (['type', 'bedrooms'].includes(e.target.name)) updateAreaHint(); });
+  $('#owner-photos').addEventListener('change', async (e) => {
+    const files = [...e.target.files].slice(0, 5 - ownerPhotos.length); e.target.value = '';
+    for (const f of files) { try { ownerPhotos.push(await resizePhoto(f)); } catch (err) { alert(err.message); } }
+    renderThumbs();
+  });
+  ['#dlg-owner', '#dlg-seek'].forEach((s) => $(s).addEventListener('close', () => { if (!state.pickMode) state.map.clearPick(); }));
   $('#btn-info').onclick = () => $('#dlg-info').showModal();
   $('#btn-help').onclick = () => $('#dlg-welcome').showModal();
   $('#dlg-welcome').addEventListener('close', () => localStorage.setItem('sewajakarta.welcomed', '1'));
   $('#link-about').onclick = (e) => { e.preventDefault(); $('#dlg-about').showModal(); };
   $('#btn-check').onclick = () => openCheck();
   $('#form-check').addEventListener('submit', runCheck);
-  $('#dlg-check').addEventListener('click', (e) => { if (e.target.id === 'check-share') { $('#dlg-check').close(); resetForm(); startPick(); } });
+  $('#dlg-check').addEventListener('click', (e) => { if (e.target.id === 'check-share') { $('#dlg-check').close(); resetForm(); startPick('rent'); } });
   $('#search').addEventListener('submit', (e) => { e.preventDefault(); runSearch(); });
   $('#search-results').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.dataset.result) chooseResult(+e.target.dataset.result); });
   $('#search-q').addEventListener('keydown', (e) => { if (e.key === 'Escape') closeResults(); });
-  $('#btn-repick').onclick = (e) => { e.preventDefault(); startPick(); };
+  $('#btn-repick').onclick = (e) => { e.preventDefault(); startPick('rent'); };
   $('#pick-cancel').onclick = () => { endPick(); state.map.clearPick(); };
   $('#btn-me').onclick = () => {
     if (!navigator.geolocation) return alert('Browser ini tidak mendukung lokasi.');
@@ -530,7 +769,7 @@ function wire() {
   };
   dlgAdd.addEventListener('close', () => { if (!state.pickMode) state.map.clearPick(); });
   form.addEventListener('change', (e) => { if (e.target.name === 'via_broker') $('.broker-fee').hidden = e.target.value !== '1'; });
-  [form.price, form.broker_fee, $('#form-check').price].forEach(moneyInput);
+  [form.price, form.broker_fee, $('#form-check').price, $('#form-owner').price, $('#form-seek').budget].forEach(moneyInput);
   const wa = waLink(SHARE_TEXT + siteUrl());
   $('#btn-share-wa').href = wa; $('#btn-share-wa2').href = wa;
 }
@@ -541,12 +780,13 @@ function wire() {
   if (state.cfg.promo) { const p = $('#promo'); p.hidden = false; p.textContent = state.cfg.promo.text; if (state.cfg.promo.url) p.href = state.cfg.promo.url; }
   try { state.map = state.cfg.mapsKey ? await googleAdapter($('#map'), state.cfg.mapsKey) : await leafletAdapter($('#map')); }
   catch { state.map = await leafletAdapter($('#map')); }
+  if (!state.cfg.listings) $$('[data-needs-listings]').forEach((el) => (el.hidden = true));
   state.map.onClick(onMapClick);
   state.map.onZoom(() => state.rents.length && render());
   wire();
   await refresh();
-  const deep = location.hash.match(/^#pin=([\w-]+)/);
-  const r = deep && state.rents.find((x) => x.id === deep[1]);
-  if (r) { state.map.setView(r.lat, r.lng, 16); setTimeout(() => openPin(r), 300); }
+  const deep = location.hash.match(/^#(pin|listing)=([\w-]+)/);
+  const r = deep && (deep[1] === 'pin' ? state.rents : state.listings).find((x) => x.id === deep[2]);
+  if (r) { state.map.setView(r.lat, r.lng, 16); setTimeout(() => (deep[1] === 'pin' ? openPin(r) : openListing(r)), 300); }
   else if (!localStorage.getItem('sewajakarta.welcomed')) $('#dlg-welcome').showModal();
 })();

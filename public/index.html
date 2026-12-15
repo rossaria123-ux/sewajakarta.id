@@ -23,6 +23,9 @@
     <nav class="pills">
       <a id="btn-donate" class="pill coffee" hidden target="_blank" rel="noopener">☕ Beliin saya kopi</a>
       <button class="pill main" id="btn-add">+ Tambah sewa saya</button>
+      <button class="pill avail" id="btn-avail" data-needs-listings>🟢 Tempat tersedia</button>
+      <button class="pill" id="btn-seek" data-needs-listings>🔎 Saya cari sewa</button>
+      <button class="pill" id="btn-owner" data-needs-listings>🏠 Sewakan tempatku</button>
       <button class="pill" id="btn-check">Cek harga wajar</button>
       <button class="pill" id="btn-info">📊 Harga rata-rata</button>
       <button class="pill" id="btn-help">Cara pakai</button>
@@ -36,7 +39,7 @@
   <div id="demo-banner" class="demo-banner" hidden>Data di peta masih <b>DEMO</b>. Jadilah yang pertama menambah sewa asli!</div>
 
   <div id="pick-hint" class="pick-hint" hidden>
-    Ketuk lokasi tempat tinggalmu di peta, atau cari namanya di atas <button class="link" id="pick-cancel">Batal</button>
+    <span id="pick-text">Ketuk lokasi tempat tinggalmu di peta, atau cari namanya di atas</span> <button class="link" id="pick-cancel">Batal</button>
   </div>
 
   <!-- Welcome -->
@@ -48,6 +51,7 @@
       <li><b>Lihat</b> harga yang benar-benar dibayar orang di sekitarmu.</li>
       <li><b>Ketuk peta</b> di lokasi tempat tinggalmu untuk berbagi sewamu (30 detik).</li>
       <li><b>Cek harga wajar</b> sebelum tanda tangan atau saat nego.</li>
+      <li data-needs-listings><b>Cari tempat atau sewakan tempatmu</b> langsung, tanpa makelar: pin hijau = tempat tersedia dari pemilik.</li>
     </ol>
     <p class="small muted">Dengan lanjut ke peta, kamu setuju data yang kamu kirim ditampilkan secara anonim. <a href="#" id="link-about">Tentang &amp; privasi</a></p>
     <div class="row2">
@@ -152,9 +156,153 @@
     </form>
   </dialog>
 
+  <!-- Landlord: list a place -->
+  <dialog id="dlg-owner">
+    <form id="form-owner" novalidate>
+      <div class="dlg-head">
+        <div><h2>Sewakan tempatmu</h2><p class="muted small loc-label"></p></div>
+        <button type="button" class="x" data-close aria-label="Tutup">&times;</button>
+      </div>
+      <div class="step" data-step="form">
+        <p class="tip">🏠 Untuk <b>pemilik / pengelola langsung</b>. Gratis, tanpa makelar. Pencari menghubungimu langsung lewat WhatsApp atau email.</p>
+        <div class="field"><span class="lbl">Jenis hunian*</span>
+          <div class="seg">
+            <label><input type="radio" name="type" value="kos"><span>Kos</span></label>
+            <label><input type="radio" name="type" value="kontrakan"><span>Kontrakan</span></label>
+            <label><input type="radio" name="type" value="apartemen"><span>Apartemen</span></label>
+            <label><input type="radio" name="type" value="rumah"><span>Rumah</span></label>
+          </div>
+        </div>
+        <div class="field"><span class="lbl">Kamar tidur*</span>
+          <div class="seg">
+            <label><input type="radio" name="bedrooms" value="0"><span>Studio</span></label>
+            <label><input type="radio" name="bedrooms" value="1" checked><span>1</span></label>
+            <label><input type="radio" name="bedrooms" value="2"><span>2</span></label>
+            <label><input type="radio" name="bedrooms" value="3"><span>3</span></label>
+            <label><input type="radio" name="bedrooms" value="4"><span>4+</span></label>
+          </div>
+        </div>
+        <div class="field"><span class="lbl">Harga sewa*</span>
+          <div class="price-row">
+            <div class="money"><span>Rp</span><input name="price" inputmode="numeric" placeholder="cth. 2.500.000"></div>
+            <div class="seg compact">
+              <label><input type="radio" name="period" value="bulan" checked><span>/bulan</span></label>
+              <label><input type="radio" name="period" value="tahun"><span>/tahun</span></label>
+            </div>
+          </div>
+          <span class="small muted area-hint"></span>
+        </div>
+        <div class="field"><span class="lbl">Foto (maks. 5)</span>
+          <div class="photo-pick">
+            <div class="thumbs" id="owner-thumbs"></div>
+            <label class="add-photo">+ Foto<input type="file" accept="image/*" multiple id="owner-photos" hidden></label>
+          </div>
+          <span class="small muted">Jangan tampilkan wajah orang, nomor unit, atau dokumen.</span>
+        </div>
+        <details class="more">
+          <summary>Detail lain (opsional)</summary>
+          <div class="field"><span class="lbl">Furnitur</span>
+            <div class="seg">
+              <label><input type="radio" name="furnished" value="kosongan"><span>Kosongan</span></label>
+              <label><input type="radio" name="furnished" value="semi"><span>Semi</span></label>
+              <label><input type="radio" name="furnished" value="full"><span>Full</span></label>
+            </div>
+          </div>
+          <div class="field"><span class="lbl">Sudah termasuk</span>
+            <div class="seg multi">
+              <label><input type="checkbox" name="includes" value="listrik"><span>Listrik</span></label>
+              <label><input type="checkbox" name="includes" value="air"><span>Air</span></label>
+              <label><input type="checkbox" name="includes" value="wifi"><span>WiFi</span></label>
+              <label><input type="checkbox" name="includes" value="ac"><span>AC</span></label>
+              <label><input type="checkbox" name="includes" value="kebersihan"><span>IPL / kebersihan</span></label>
+              <label><input type="checkbox" name="includes" value="parkir"><span>Parkir</span></label>
+            </div>
+          </div>
+          <div class="grid2">
+            <label class="field"><span class="lbl">Deposit (bulan)</span><input name="deposit_months" type="number" min="0" max="24" step="0.5" placeholder="cth. 1"></label>
+            <label class="field"><span class="lbl">Luas (m²)</span><input name="size_m2" type="number" min="4" max="2000" placeholder="cth. 24"></label>
+          </div>
+          <label class="field"><span class="lbl">Nama gedung / cluster / gang</span><input name="building" maxlength="80" placeholder="cth. Kalibata City"></label>
+        </details>
+        <label class="field"><span class="lbl">Deskripsi singkat</span><input name="note" maxlength="400" placeholder="cth. dekat KRL Tebet, boleh pasutri, bebas banjir"></label>
+        <div class="contact-box">
+          <span class="lbl">Kontakmu (ditampilkan ke pencari)</span>
+          <label class="field"><input name="name" maxlength="40" placeholder="Nama panggilan (opsional), cth. Bu Sri"></label>
+          <div class="grid2">
+            <label class="field"><input name="whatsapp" inputmode="tel" placeholder="WhatsApp* 0812…"></label>
+            <label class="field"><input name="email" type="email" placeholder="Email*"></label>
+          </div>
+        </div>
+        <label class="toggle"><input type="checkbox" name="is_owner"><span>Saya pemilik / pengelola langsung, <b>bukan makelar</b>.*</span></label>
+        <input name="website" class="hp" tabindex="-1" autocomplete="off" aria-hidden="true">
+        <div class="ts-box"></div>
+        <p class="error"></p>
+        <button type="submit" class="btn primary wide">Kirim iklan</button>
+        <p class="small muted center">Kami kirim link ke emailmu. Klik link itu untuk menayangkan iklan (bukti email asli). Iklan aktif 30 hari, bisa diperpanjang.</p>
+      </div>
+      <div class="step" data-step="sent" hidden></div>
+    </form>
+  </dialog>
+
+  <!-- Seeker: looking for a place -->
+  <dialog id="dlg-seek">
+    <form id="form-seek" novalidate>
+      <div class="dlg-head">
+        <div><h2>Saya cari sewa di sekitar sini</h2><p class="muted small loc-label"></p></div>
+        <button type="button" class="x" data-close aria-label="Tutup">&times;</button>
+      </div>
+      <div class="step" data-step="form">
+        <p class="tip">🔎 Pasang pin pencarian. Pemilik di sekitar sini bisa menghubungimu, dan kami email kamu begitu ada tempat yang cocok.</p>
+        <div class="field"><span class="lbl">Cari apa?* (boleh lebih dari satu)</span>
+          <div class="seg multi">
+            <label><input type="checkbox" name="types" value="kos"><span>Kos</span></label>
+            <label><input type="checkbox" name="types" value="kontrakan"><span>Kontrakan</span></label>
+            <label><input type="checkbox" name="types" value="apartemen"><span>Apartemen</span></label>
+            <label><input type="checkbox" name="types" value="rumah"><span>Rumah</span></label>
+          </div>
+        </div>
+        <div class="field"><span class="lbl">Minimal kamar tidur</span>
+          <div class="seg">
+            <label><input type="radio" name="bedrooms" value="0" checked><span>Bebas</span></label>
+            <label><input type="radio" name="bedrooms" value="1"><span>1+</span></label>
+            <label><input type="radio" name="bedrooms" value="2"><span>2+</span></label>
+            <label><input type="radio" name="bedrooms" value="3"><span>3+</span></label>
+          </div>
+        </div>
+        <div class="field"><span class="lbl">Budget maksimal per bulan*</span>
+          <div class="money"><span>Rp</span><input name="budget" inputmode="numeric" placeholder="cth. 3.000.000"></div>
+        </div>
+        <div class="field"><span class="lbl">Radius dari titik ini</span>
+          <div class="seg">
+            <label><input type="radio" name="radius_km" value="1"><span>1 km</span></label>
+            <label><input type="radio" name="radius_km" value="3" checked><span>3 km</span></label>
+            <label><input type="radio" name="radius_km" value="5"><span>5 km</span></label>
+            <label><input type="radio" name="radius_km" value="10"><span>10 km</span></label>
+          </div>
+        </div>
+        <label class="field"><span class="lbl">Tentang kamu / kebutuhanmu</span><input name="note" maxlength="400" placeholder="cth. karyawan, 1 orang, mulai Januari, butuh parkir motor"></label>
+        <div class="contact-box">
+          <span class="lbl">Kontakmu (ditampilkan ke pemilik)</span>
+          <label class="field"><input name="name" maxlength="40" placeholder="Nama panggilan (opsional)"></label>
+          <div class="grid2">
+            <label class="field"><input name="whatsapp" inputmode="tel" placeholder="WhatsApp* 0812…"></label>
+            <label class="field"><input name="email" type="email" placeholder="Email*"></label>
+          </div>
+        </div>
+        <input name="website" class="hp" tabindex="-1" autocomplete="off" aria-hidden="true">
+        <div class="ts-box"></div>
+        <p class="error"></p>
+        <button type="submit" class="btn primary wide">Pasang pencarian</button>
+        <p class="small muted center">Kami kirim link ke emailmu untuk menayangkan pin ini. Aktif 60 hari. Matikan kapan saja lewat link yang sama.</p>
+      </div>
+      <div class="step" data-step="sent" hidden></div>
+    </form>
+  </dialog>
+
   <!-- Filters -->
   <dialog id="dlg-filter">
     <div class="dlg-head"><h2>Filter</h2><button class="x" data-close aria-label="Tutup">&times;</button></div>
+    <div class="field" data-needs-listings><span class="lbl">Tampilkan</span><div class="chips" id="layer-chips"></div></div>
     <div class="field"><span class="lbl">Wilayah</span><div class="chips" id="region-chips"></div></div>
     <div class="field"><span class="lbl">Jenis hunian</span><div class="chips" id="type-chips"></div></div>
     <div class="field"><span class="lbl">Kamar tidur</span><div class="chips" id="bed-chips"></div></div>
@@ -222,8 +370,16 @@
         <li><b>Cek otomatis</b>: harga tidak masuk akal ditolak; harga 3× di atas/bawah rata-rata area diberi label “harga tidak biasa” dan tidak dihitung.</li>
         <li><b>Anti-spam</b>: maksimal 10 kiriman per jaringan per hari, plus cek bot dari Cloudflare.</li>
       </ul>
+      <h4>Tempat tersedia &amp; pencari</h4>
+      <ul>
+        <li>Pemilik/pengelola langsung bisa memasang tempat (pin hijau), dan pencari bisa memasang pin pencarian (pin ungu). Gratis, tanpa login.</li>
+        <li>Wajib WhatsApp + email. Iklan baru tayang setelah link di email diklik, supaya kontaknya asli.</li>
+        <li>Pencari dapat email otomatis saat ada tempat baru yang cocok di dekatnya.</li>
+        <li>Makelar tidak boleh memasang iklan. Laporkan; 3 laporan = iklan hilang.</li>
+        <li><b>Jangan transfer uang sebelum melihat tempatnya langsung.</b></li>
+      </ul>
       <h4>Privasi</h4>
-      <p>Titik di peta digeser acak ±100 m. Kami tidak meminta nama, email, nomor HP, atau nomor unit.</p>
+      <p>Titik di peta digeser acak ±100 m. Untuk berbagi harga sewa, kami tidak meminta nama, email, nomor HP, atau nomor unit. Kontak hanya diminta dari pemilik yang memasang tempat dan pencari yang ingin dihubungi, dan hanya ditampilkan saat seseorang menekan “Lihat kontak”.</p>
       <p class="small muted">Data bersifat laporan pengguna. Gunakan sebagai acuan, bukan penawaran resmi.</p>
     </div>
   </dialog>

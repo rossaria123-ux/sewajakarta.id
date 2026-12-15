@@ -195,3 +195,40 @@ details.more summary { cursor: pointer; font-size: .88rem; font-weight: 600; col
   .counters { grid-template-columns: repeat(3, 1fr); }
   .side-btns { bottom: 100px; }
 }
+
+/* ---- landlord listings + seekers ---- */
+.pill.avail.on { background: #1f8a4c; color: #fff; }
+.pin.avail { padding-top: 3px; }
+.pin.avail .tag { display: block; font-style: normal; font-size: 8.5px; letter-spacing: .08em; font-weight: 800; opacity: .9; line-height: 1; margin-bottom: 1px; }
+.pin.seek { font-weight: 600; }
+.cluster i { display: block; font-style: normal; font-size: 10px; font-weight: 700; color: #fff; background: #1f8a4c; border-radius: 6px; padding: 0 5px; margin-top: 2px; }
+.pop .kind { font-size: .72rem; font-weight: 800; letter-spacing: .06em; }
+.pop .kind.avail { color: #1f8a4c; } .pop .kind.seek { color: #7b3fbf; }
+.pop .gallery { display: flex; gap: 6px; overflow-x: auto; scroll-snap-type: x mandatory; margin: -2px 0 4px; }
+.pop .gallery a { flex: 0 0 85%; scroll-snap-align: start; }
+.pop .gallery img { width: 100%; height: 150px; object-fit: cover; border-radius: 10px; display: block; }
+.pop .gallery a:only-child { flex-basis: 100%; }
+.pop .ctx { font-size: .78rem; background: #eef6ff; border-radius: 8px; padding: .4rem .55rem; }
+.pop .ctx.hi { background: #fff4e5; } .pop .ctx.lo { background: #e6f4ea; }
+.pop .contact { display: flex; flex-direction: column; gap: .35rem; }
+.pop .contact .btn.wa, .pop .contact .btn.primary { color: #fff; }
+.pop .contact p { margin: 0; }
+.contact-box { border: 1px solid var(--line); border-radius: 12px; padding: .65rem .75rem; display: flex; flex-direction: column; gap: .5rem; background: var(--soft); }
+.photo-pick { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.thumbs { display: contents; }
+.thumb { position: relative; width: 72px; height: 72px; }
+.thumb img { width: 100%; height: 100%; object-fit: cover; border-radius: 10px; }
+.thumb button { position: absolute; top: -6px; right: -6px; width: 22px; height: 22px; border-radius: 50%; border: none; background: var(--ink); color: #fff; font-size: .9rem; line-height: 1; }
+.add-photo { width: 72px; height: 72px; border: 1.5px dashed var(--line); border-radius: 10px; display: flex; align-items: center; justify-content: center; font-size: .85rem; font-weight: 600; color: var(--muted); cursor: pointer; background: #fff; }
+.area-hint:empty { display: none; }
+
+/* ---- kelola page ---- */
+body.kelola { overflow: auto; background: var(--bg); }
+.kelola-wrap { max-width: 520px; margin: 0 auto; padding: 24px 16px 60px; display: flex; flex-direction: column; gap: 14px; }
+.kelola-wrap .card { background: #fff; border-radius: 18px; padding: 18px; box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 10px; }
+.kelola-wrap h1 { font-size: 1.3rem; margin: 0; } .kelola-wrap h1 span { color: var(--accent); }
+.kelola-wrap p { margin: 0; }
+.status { display: inline-block; font-weight: 700; font-size: .8rem; padding: .2rem .6rem; border-radius: 999px; background: var(--soft); width: fit-content; }
+.status.live { background: #e6f4ea; color: #1f6b3a; } .status.done, .status.expired, .status.hidden { background: #fde8e4; color: #a23a26; }
+.kelola-wrap .btn.danger { color: var(--bad); }
+.kelola-wrap ul { margin: 0; padding-left: 1.1rem; }
