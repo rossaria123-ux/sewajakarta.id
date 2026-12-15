@@ -237,3 +237,21 @@ body.kelola { overflow: auto; background: var(--bg); }
 .reasons { display: flex; flex-wrap: wrap; gap: .3rem; align-items: center; }
 .reasons .chip { padding: .3rem .6rem; font-size: .78rem; }
 .btn.armed, a.armed { background: var(--bad) !important; color: #fff !important; border-color: var(--bad) !important; }
+
+/* ---- area pages (/sewa) ---- */
+.kelola-wrap.wide { max-width: 760px; }
+.area-top { display: flex; justify-content: space-between; align-items: center; }
+.brand-link { text-decoration: none; font-size: 1.3rem; } .brand-link span { color: var(--accent); }
+.area-page h1 { font-size: 1.6rem; line-height: 1.25; margin: 0; }
+.area-page h2 { font-size: 1.1rem; margin: 0; } .area-page h3 { font-size: .95rem; margin: .4rem 0 0; }
+.area-page .lead { font-size: 1.02rem; line-height: 1.5; }
+.crumbs a { color: var(--muted); }
+.area-table { width: 100%; border-collapse: collapse; font-size: .92rem; }
+.area-table th, .area-table td { text-align: left; padding: .55rem .4rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+.area-table thead th { font-size: .72rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.area-table td b { display: block; font-size: 1.05rem; }
+.area-page .chips a { text-decoration: none; }
+.area-page .refs { font-size: .88rem; display: flex; flex-direction: column; gap: .35rem; }
+.area-page .faq p { font-size: .92rem; line-height: 1.5; color: #333; }
+.area-page footer { line-height: 1.5; }
+a.pill { color: inherit; }

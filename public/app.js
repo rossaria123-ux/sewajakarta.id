@@ -329,6 +329,7 @@ function spotHtml(lat, lng, loc) {
     ${state.cfg.listings ? `<button class="btn wide" data-pin-here="${lat},${lng}" data-for="owner">🏠 Sewakan tempatku di sini</button>
     <button class="btn wide" data-pin-here="${lat},${lng}" data-for="seeker">🔎 Saya cari sewa di sekitar sini</button>` : ''}
     <button class="btn wide" data-check-here="${esc(loc.name)}">Cek harga wajar di area ini</button>
+    <a class="small" href="/sewa/${loc.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}">Semua harga sewa di Kec. ${esc(loc.name)} →</a>
   </div>`;
 }
 
@@ -811,8 +812,11 @@ function wire() {
   state.map.onZoom(() => state.rents.length && render());
   wire();
   await refresh();
+  const kec = decodeURIComponent(location.hash).match(/^#kec=(.+)$/);
+  const kk = kec && state.cfg.kecamatan.find((k) => k.name === kec[1]);
+  if (kk) { localStorage.setItem('sewajakarta.welcomed', '1'); state.map.setView(kk.lat, kk.lng, 15); setTimeout(() => state.map.popup(kk.lat, kk.lng, spotHtml(kk.lat, kk.lng, kk)), 300); }
   const deep = location.hash.match(/^#(pin|listing)=([\w-]+)/);
   const r = deep && (deep[1] === 'pin' ? state.rents : state.listings).find((x) => x.id === deep[2]);
   if (r) { state.map.setView(r.lat, r.lng, 16); setTimeout(() => (deep[1] === 'pin' ? openPin(r) : openListing(r)), 300); }
-  else if (!localStorage.getItem('sewajakarta.welcomed')) $('#dlg-welcome').showModal();
+  else if (!kk && !localStorage.getItem('sewajakarta.welcomed')) $('#dlg-welcome').showModal();
 })();
